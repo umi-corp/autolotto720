@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import com.umicorp.autolotto720.PurchaseFailure
 import com.umicorp.autolotto720.accountScopedRound
 import com.umicorp.autolotto720.attemptAmount
+import com.umicorp.autolotto720.charge.AutoChargeStep
 import com.umicorp.autolotto720.classifyPurchaseFailure
 import com.umicorp.autolotto720.parsePending
 import com.umicorp.autolotto720.pendingJson
@@ -100,6 +101,11 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
             // 같은 회차를 두 번 사거나 기록이 다른 계정으로 어긋나지 않는다. 잔액 조회·알림은 락 밖(아래).
             step = "read_credentials"
             val (result, requestedGames) = PurchaseLock.mutex.withLock {
+                // 앞선 실행이 충전 결과를 쓰기 전에 끝났으면 무엇보다 먼저 미확인·정지로 바꾼다(기능을 꺼도).
+                step = "charge_recover"
+                AutoChargeStep.recoverStale(ctx, store)
+
+                step = "read_credentials"
                 val cred = store.getCredentials()
                 val userId = cred.userId
                 val password = cred.password
@@ -172,6 +178,11 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
 
                 step = "login"
                 auth.login(userId, password)
+
+                // 예치금 자동 충전(실험): 충전이 필요하면 여기서 한 번만 시도한다. false = 이번 회차는 사지 않는다.
+                // PENDING 선기록보다 앞이어야 한다 — 사지 않은 회차가 PENDING으로 막히지 않게.
+                step = "charge"
+                if (!AutoChargeStep.chargeIfNeeded(ctx, store, session, auth, userId, round, attempt)) return
 
                 step = "pending_write"
                 // connPro 진입 전 선기록 — 결과 불명·프로세스 사망 시 이 회차 재결제 차단. login(무결제) 뒤·purchase(connPro) 앞이라

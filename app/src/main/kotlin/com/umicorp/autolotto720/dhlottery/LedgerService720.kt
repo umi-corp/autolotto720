@@ -114,7 +114,7 @@ private fun purchaseDate(o: JSONObject): LocalDate? = runCatching { LocalDate.pa
  * 창 하나의 원장 목록 행 전부(상품 구분 없이). 일부 페이지만 받은 창을 반영하면 행이 사라지므로
  * 페이지 도중 실패·[MAX_PAGES] 초과는 모두 [IOException]이다.
  */
-private fun fetchLedgerPages(session: DhlotterySession, w: Window): List<JSONObject> {
+internal fun fetchLedgerPages(session: DhlotterySession, w: Window): List<JSONObject> {
     val out = mutableListOf<JSONObject>()
     for (pageNum in 1..MAX_PAGES) {
         val body = session.get(
