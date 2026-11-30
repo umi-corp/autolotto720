@@ -179,9 +179,9 @@ sealed interface FreshCheck {
     data class Charge(val before: Int) : FreshCheck
 }
 
-fun freshCheck(balance: Int?, todayCount: Int, cost: Int): FreshCheck = when {
+suspend fun freshCheck(balance: Int?, cost: Int, todayCount: suspend () -> Int): FreshCheck = when {
     balance == null -> FreshCheck.Skip(ChargeReason.R02)
     balance >= cost -> FreshCheck.NotNeeded
-    todayCount >= DAILY_CHARGE_COUNT_LIMIT -> FreshCheck.Skip(ChargeReason.R06)
+    todayCount() >= DAILY_CHARGE_COUNT_LIMIT -> FreshCheck.Skip(ChargeReason.R06)
     else -> FreshCheck.Charge(balance)
 }

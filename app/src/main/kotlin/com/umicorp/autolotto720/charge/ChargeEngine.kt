@@ -59,7 +59,7 @@ class ChargeEngine(
                 is DigitChoice.Ok -> choice.slotOf
             }
             val balance = auth.getBalance()
-            val before = when (val fresh = freshCheck(balance, ChargeSite(session).easyChargeInfo().todayCount, cost)) {
+            val before = when (val fresh = freshCheck(balance, cost) { ChargeSite(session).easyChargeInfo().todayCount }) {
                 FreshCheck.NotNeeded -> return@withContext close(page, EngineOutcome.NotNeeded)
                 is FreshCheck.Skip -> return@withContext close(page, EngineOutcome.NotCharged(fresh.reason, balance = balance))
                 is FreshCheck.Charge -> fresh.before

@@ -278,20 +278,22 @@ class ChargeRulesTest {
 
     // ---- 충전 직전 재조회 (같은 계정을 쓰는 다른 앱) ----
 
+    private val unreadable: suspend () -> Int = { throw IOException("down") }
+
     @Test
-    fun `a balance topped up meanwhile by another app goes straight to the purchase`() {
-        assertEquals(FreshCheck.NotNeeded, freshCheck(balance = 5_000, todayCount = 1, cost = 5_000))
+    fun `a balance topped up meanwhile by another app goes straight to the purchase without reading the count`() = runTest {
+        assertEquals(FreshCheck.NotNeeded, freshCheck(balance = 5_000, cost = 5_000, todayCount = unreadable))
     }
 
     @Test
-    fun `the fresh balance becomes the before value of the charge`() {
-        assertEquals(FreshCheck.Charge(before = 2_000), freshCheck(balance = 2_000, todayCount = 6, cost = 5_000))
+    fun `the fresh balance becomes the before value of the charge`() = runTest {
+        assertEquals(FreshCheck.Charge(before = 2_000), freshCheck(balance = 2_000, cost = 5_000) { 6 })
     }
 
     @Test
-    fun `an unreadable balance or a count raised meanwhile to 7 presses nothing`() {
-        assertEquals(FreshCheck.Skip(ChargeReason.R02), freshCheck(balance = null, todayCount = 0, cost = 5_000))
-        assertEquals(FreshCheck.Skip(ChargeReason.R06), freshCheck(balance = 0, todayCount = 7, cost = 5_000))
+    fun `an unreadable balance or a count raised meanwhile to 7 presses nothing`() = runTest {
+        assertEquals(FreshCheck.Skip(ChargeReason.R02), freshCheck(balance = null, cost = 5_000, todayCount = unreadable))
+        assertEquals(FreshCheck.Skip(ChargeReason.R06), freshCheck(balance = 0, cost = 5_000) { 7 })
     }
 
     @Test

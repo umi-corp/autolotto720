@@ -1,5 +1,6 @@
 package com.umicorp.autolotto720.charge
 
+import com.umicorp.autolotto720.data.UNIT_PRICE
 import com.umicorp.autolotto720.data.Window
 import com.umicorp.autolotto720.dhlottery.ApiConstants
 import com.umicorp.autolotto720.dhlottery.DhlotterySession
@@ -42,10 +43,8 @@ fun purchasedAmount(rows: List<JSONObject>): Int? = rows.fold(0 as Int?) { sum, 
         o.optString("ltGdsNm") == "로또6/45" -> o.optString("prchsQty").toIntOrNull()?.takeIf { it > 0 }
         else -> null
     }
-    if (sum == null || games == null) null else sum + games * GAME_PRICE
+    if (sum == null || games == null) null else sum + games * UNIT_PRICE.toInt()
 }
-
-private const val GAME_PRICE = 1_000
 
 /** `selectSmrtChrgInfo.do` 응답. 케이뱅크 계좌 값이 없으면 미연결(사이트 화면의 `.easyBefore` 분기와 같은 기준). */
 fun parseEasyChargeInfo(body: String): EasyChargeInfo {

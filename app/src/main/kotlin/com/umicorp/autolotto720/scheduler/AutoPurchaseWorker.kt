@@ -180,7 +180,6 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 auth.login(userId, password)
 
                 // 예치금 자동 충전(실험): 충전이 필요하면 여기서 한 번만 시도한다. false = 이번 회차는 사지 않는다.
-                // PENDING 선기록보다 앞이어야 한다 — 사지 않은 회차가 PENDING으로 막히지 않게.
                 step = "charge"
                 if (!AutoChargeStep.chargeIfNeeded(ctx, store, session, auth, userId, round, attempt)) return
 

@@ -917,7 +917,7 @@ class AppContainer(context: Context) {
         _charge.value = ChargeView.EMPTY
     }
 
-    // === 예치금 자동 충전 (SPEC 2026-11-30, 실험) ===
+    // === 예치금 자동 충전(실험) ===
 
     /** 화면 진입·포그라운드 복귀 때 워커가 바꾼 충전 상태를 다시 읽는다. 살아 있는 프로세스에 남은 진행 중 시도도 복구한다. */
     suspend fun refreshCharge() = withContext(Dispatchers.IO) {
@@ -934,7 +934,6 @@ class AppContainer(context: Context) {
         try {
             AutoChargeStep.recoverStale(appContext, store)
         } catch (_: Exception) {
-            // 저장소 일시 오류 — 다음 실행(워커·앱 시작)이 다시 복구한다.
         } finally {
             PurchaseLock.mutex.unlock()
         }

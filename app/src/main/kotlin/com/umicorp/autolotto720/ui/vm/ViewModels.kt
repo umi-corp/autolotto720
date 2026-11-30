@@ -568,7 +568,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setWeeklyBudget(v: Int) { viewModelScope.launch { container.setWeeklyBudget(v) } }
     fun resetAll() { viewModelScope.launch { container.resetAll() } }
 
-    // === 예치금 자동 충전(실험) — 비밀번호는 CharArray로 받아 저장 뒤 0으로 덮는다 ===
+    // === 예치금 자동 충전(실험) ===
 
     val charge = container.charge
 
