@@ -9,6 +9,7 @@ object ApiConstants {
     const val DEFAULT_OLOTTO = "https://ol.dhlottery.co.kr"
     // 720 온라인 구매 게임 클라이언트 도메인. 645(ol)와 다른 서브도메인 — pension.js AES 서브시스템.
     const val DEFAULT_EL = "https://el.dhlottery.co.kr"
+    const val DEFAULT_MOBILE = "https://m.dhlottery.co.kr"
 
     // www 경로
     const val LOGIN_PAGE = "/login"
@@ -33,6 +34,10 @@ object ApiConstants {
     const val CHECK_VERIFY_NO_720 = "/checkVerifyNo.do"
     const val MAKE_ORDER_NO_720 = "/makeOrderNo.do"
     const val CONN_PRO_720 = "/connPro.do"
+
+    // m 경로 (예치금 충전)
+    const val CHARGE_PAGE = "/mypage/mndpChrg"
+    const val SMART_CHARGE_INFO = "/mypage/selectSmrtChrgInfo.do"
 
     val DEFAULT_HEADERS: Map<String, String> = mapOf(
         "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",

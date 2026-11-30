@@ -4,7 +4,13 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.umicorp.autolotto720.charge.Attempt
+import com.umicorp.autolotto720.charge.AttemptState
+import com.umicorp.autolotto720.charge.ChargeCodec
+import com.umicorp.autolotto720.charge.ChargeData
+import com.umicorp.autolotto720.charge.DEFAULT_CHARGE_AMOUNT
 import com.umicorp.autolotto720.support.newSupportKey
+import java.time.LocalDate
 
 /**
  * 보안저장 키 문자열 — Flutter `SecureStorageService`와 1:1.
@@ -45,6 +51,22 @@ object SecureKeys {
     const val SUPPORT_KEY = "support_key"
     const val SUPPORT_CHECK_NEEDED = "support_check_needed"
 
+    /** 예치금 자동 충전. 비밀번호(로그 금지)·설정·기록·시도 몫. ALL 미포함. */
+    const val CHARGE_PIN = "charge_pin"
+    const val CHARGE_ENABLED = "charge_enabled"
+    const val CHARGE_AMOUNT = "charge_amount"
+    const val CHARGE_CONSENT_VERSION = "charge_consent_version"
+    const val CHARGE_CONSENT_AT = "charge_consent_at"
+    const val CHARGE_PAUSED = "charge_paused"
+    const val CHARGE_OWNER = "charge_owner"
+    const val CHARGE_RECORDS = "charge_records"
+    const val CHARGE_ATTEMPT_ROUND = "charge_attempt_round"
+    const val CHARGE_ATTEMPT_DATE = "charge_attempt_date"
+    const val CHARGE_ATTEMPT_STATE = "charge_attempt_state"
+    const val CHARGE_ATTEMPT_RECORD = "charge_attempt_record"
+    const val CHARGE_ATTEMPT_CONFIRM = "charge_attempt_confirm"
+    const val CHARGE_ATTEMPT_OWNER = "charge_attempt_owner"
+
     /** 마이그레이션·일괄 처리용 전체 키 목록. */
     val ALL = listOf(
         USER_ID, PASSWORD, AUTO_ENABLED, AUTO_GAMES, NUMBER_CONFIG,
@@ -68,11 +90,12 @@ object SecureKeys {
  *
  * 백그라운드 리시버도 같은 `Context`로 인스턴스를 만들어 직접 읽는다(원본의 백그라운드 isolate 직접읽기 패턴 유지).
  */
-class SecureStore(context: Context) {
+class SecureStore internal constructor(context: Context, preferences: SharedPreferences?) {
+    constructor(context: Context) : this(context, null)
 
     private val appContext = context.applicationContext
 
-    private val prefs: SharedPreferences = retryOnce { createPrefs(PREFS_FILE) }
+    private val prefs: SharedPreferences = preferences ?: retryOnce { createPrefs(PREFS_FILE) }
 
     /**
      * Keystore 일시 오류 방어 — 1회 재시도(100ms) 후 재실패는 그대로 던진다(조용한 기본값 위장 금지).
@@ -248,9 +271,69 @@ class SecureStore(context: Context) {
         return key
     }
 
+    // === 예치금 자동 충전 ===
+
+    /** 충전 상태 전체(비밀번호 포함 — 로그 금지). */
+    fun readCharge(): ChargeData = synchronized(CHARGE_LOCK) { readChargeUnlocked() }
+
+    /**
+     * 충전 상태 읽기-수정-쓰기의 단일 경로. 워커와 화면이 서로 다른 인스턴스를 쓰므로 동반 객체 락으로 직렬화하고,
+     * 바뀐 키 전부를 한 번의 commit으로 쓴다. commit 실패는 던진다(돈 경로에서 조용한 실패 금지).
+     */
+    fun updateCharge(change: (ChargeData) -> ChargeData): ChargeData = synchronized(CHARGE_LOCK) {
+        val next = change(readChargeUnlocked())
+        val e = prefs.edit()
+        fun put(key: String, value: String?) { if (value == null) e.remove(key) else e.putString(key, value) }
+        put(SecureKeys.CHARGE_PIN, next.pin)
+        put(SecureKeys.CHARGE_ENABLED, next.enabled.toString())
+        put(SecureKeys.CHARGE_AMOUNT, next.amount.toString())
+        put(SecureKeys.CHARGE_CONSENT_VERSION, next.consentVersion.toString())
+        put(SecureKeys.CHARGE_CONSENT_AT, next.consentAt)
+        put(SecureKeys.CHARGE_PAUSED, next.paused.toString())
+        put(SecureKeys.CHARGE_OWNER, next.owner)
+        put(SecureKeys.CHARGE_RECORDS, ChargeCodec.encode(next.records))
+        put(SecureKeys.CHARGE_ATTEMPT_ROUND, next.attempt?.round?.toString())
+        put(SecureKeys.CHARGE_ATTEMPT_DATE, next.attempt?.date?.toString())
+        put(SecureKeys.CHARGE_ATTEMPT_STATE, next.attempt?.state?.name)
+        put(SecureKeys.CHARGE_ATTEMPT_RECORD, next.attempt?.recordId?.toString())
+        put(SecureKeys.CHARGE_ATTEMPT_CONFIRM, next.attempt?.confirmTapped?.toString())
+        put(SecureKeys.CHARGE_ATTEMPT_OWNER, next.attempt?.owner)
+        check(e.commit()) { "charge_commit_failed" }
+        next
+    }
+
+    /** 충전 도중 매 탭 전 확인: 켜져 있고 비밀번호가 있고 같은 계정인가(비밀번호는 복호화하지 않는다). */
+    fun chargeStillOn(owner: String): Boolean = synchronized(CHARGE_LOCK) {
+        read(SecureKeys.CHARGE_ENABLED) == "true" && read(SecureKeys.CHARGE_OWNER) == owner && prefs.contains(SecureKeys.CHARGE_PIN)
+    }
+
+    private fun readChargeUnlocked() = ChargeData(
+        pin = read(SecureKeys.CHARGE_PIN),
+        enabled = read(SecureKeys.CHARGE_ENABLED) == "true",
+        amount = read(SecureKeys.CHARGE_AMOUNT)?.toIntOrNull() ?: DEFAULT_CHARGE_AMOUNT,
+        consentVersion = read(SecureKeys.CHARGE_CONSENT_VERSION)?.toIntOrNull() ?: 0,
+        consentAt = read(SecureKeys.CHARGE_CONSENT_AT),
+        paused = read(SecureKeys.CHARGE_PAUSED) == "true",
+        owner = read(SecureKeys.CHARGE_OWNER),
+        records = ChargeCodec.decode(read(SecureKeys.CHARGE_RECORDS)),
+        attempt = readAttempt(),
+    )
+
+    private fun readAttempt(): Attempt? {
+        val round = read(SecureKeys.CHARGE_ATTEMPT_ROUND)?.toIntOrNull() ?: return null
+        val date = read(SecureKeys.CHARGE_ATTEMPT_DATE)?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null
+        val state = read(SecureKeys.CHARGE_ATTEMPT_STATE)?.let { runCatching { AttemptState.valueOf(it) }.getOrNull() } ?: return null
+        val recordId = read(SecureKeys.CHARGE_ATTEMPT_RECORD)?.toLongOrNull() ?: return null
+        return Attempt(
+            round, date, state, recordId,
+            owner = read(SecureKeys.CHARGE_ATTEMPT_OWNER),
+            confirmTapped = read(SecureKeys.CHARGE_ATTEMPT_CONFIRM) == "true",
+        )
+    }
+
     // === 전체 초기화 ===
 
-    fun clearAll() {
+    fun clearAll() = synchronized(CHARGE_LOCK) {
         prefs.edit().clear().commit()
     }
 
@@ -263,5 +346,8 @@ class SecureStore(context: Context) {
 
     private companion object {
         const val PREFS_FILE = "autolotto720_secure_prefs"
+
+        // 충전 상태 읽기-수정-쓰기 직렬화(인스턴스가 여럿이라 동반 객체 락).
+        val CHARGE_LOCK = Any()
     }
 }
