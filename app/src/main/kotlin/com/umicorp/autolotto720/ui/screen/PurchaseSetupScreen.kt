@@ -242,7 +242,26 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
 
     val confirmPop = remember { Animatable(1f) }
 
+    fun editorConfig() = vm.config.value.copy(slots = committed.toList(), fallback = fallback, setMode = setMode)
+
+    suspend fun save(target: NumberConfig720): Boolean {
+        saving = true
+        saved = false
+        return try {
+            val ok = vm.saveConfigAwait(target.slots, target.fallback, target.setMode)
+            saved = ok && editorConfig() == vm.config.value
+            ok
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        } finally {
+            saving = false
+        }
+    }
+
     fun confirmSlot() {
+        if (!hydrated || saving) return
         val slot = draftToSlot() ?: return
         // 확정 시점 동일 조+동일 6자리 수동 중복 차단(§6 F13).
         if (slot is Slot720.Manual && committed.withIndex().any { (i, s) ->
@@ -265,6 +284,8 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
         syncDraftToSlot(currentSlot)
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         scope.launch { confirmPop.snapTo(0.92f); confirmPop.animateTo(1f, MotionSpecs.bouncy()) }
+        snackbar.currentSnackbarData?.dismiss()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { save(editorConfig()) }
     }
 
     fun replaceSlots(slots: List<Slot720>) {
@@ -304,24 +325,6 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
             applyAllAuto()
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             rollingAllAuto = false
-        }
-    }
-
-    fun editorConfig() = vm.config.value.copy(slots = committed.toList(), fallback = fallback, setMode = setMode)
-
-    suspend fun save(target: NumberConfig720): Boolean {
-        saving = true
-        saved = false
-        return try {
-            val ok = vm.saveConfigAwait(target.slots, target.fallback, target.setMode)
-            saved = ok && editorConfig() == vm.config.value
-            ok
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        } finally {
-            saving = false
         }
     }
 
@@ -503,7 +506,6 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                 }
                 Spacer(Modifier.height(24.dp))
 
-                // 확정("이 게임 적용") / 초기화 — 확정은 저장과 별개(§4).
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -516,7 +518,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                     ) { Text(stringResource(R.string.buttonReset), fontWeight = FontWeight.SemiBold) }
                     CtaButton(
                         onClick = { confirmSlot() },
-                        enabled = draftToSlot() != null && !locked,
+                        enabled = draftToSlot() != null && hydrated && !saving && !locked,
                         modifier = Modifier.weight(2f).graphicsLayer {
                             scaleX = confirmPop.value; scaleY = confirmPop.value
                         },
