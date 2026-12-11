@@ -5,13 +5,17 @@ import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.Slot720
 import com.umicorp.autolotto720.data.Ticket720
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.time.Clock
 import java.time.LocalDateTime
-import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * 연금복권720+ 온라인 구매 서비스 (el.dhlottery.co.kr + pension.js AES 서브시스템).
@@ -43,8 +47,8 @@ class PurchaseService720(
      *  - [Slot720.SemiAuto] → 조 고정, 번호 자동배정
      *  - [Slot720.Manual]   → 조+지정번호. 점유(매진) 시 [NumberConfig720.fallback] 정책 적용.
      */
-    suspend fun purchase(config: NumberConfig720, round: Int): PurchaseResult720 = withContext(Dispatchers.IO) {
-        if (config.setMode) return@withContext purchaseSet(round)   // 모든조 세트(SA) — 슬롯 매핑 앞에서 분기
+    suspend fun purchase(config: NumberConfig720, round: Int): PurchaseResult720 = paying { caller ->
+        if (config.setMode) return@paying purchaseSet(round, caller)   // 모든조 세트(SA) — 슬롯 매핑 앞에서 분기
         val specs = config.slots.mapIndexedNotNull { i, slot ->
             when (slot) {
                 Slot720.Unset -> null
@@ -55,13 +59,20 @@ class PurchaseService720(
         }
         if (specs.isEmpty()) throw DhlotteryException("구매할 게임이 없습니다 (번호 탭에서 설정하세요)")
         if (specs.size > 5) throw DhlotteryException("온라인 구매 한도는 5게임입니다 (현재: ${specs.size})")
-        purchaseGames(specs, config.fallback, round)
+        purchaseGames(specs, config.fallback, round, caller)
     }
 
     /** 반자동 [games]게임(조 1..5 순환, 번호 자동배정) 구매 — 감독 테스트/워커 브리지용 간이 진입점. */
-    suspend fun purchase(games: Int, round: Int): PurchaseResult720 = withContext(Dispatchers.IO) {
+    suspend fun purchase(games: Int, round: Int): PurchaseResult720 = paying { caller ->
         if (games !in 1..5) throw DhlotteryException("게임 수는 1~5개여야 합니다. (현재: $games)")
-        purchaseGames(List(games) { GameSpec.Auto(jo = (it % 5) + 1) }, FallbackPolicy.REASSIGN_ALL, round)
+        purchaseGames(List(games) { GameSpec.Auto(jo = (it % 5) + 1) }, FallbackPolicy.REASSIGN_ALL, round, caller)
+    }
+
+    /** 호출자가 취소돼도 이미 결제된 결과를 돌려받도록 [block]을 취소 불가로 실행한다. */
+    private suspend fun <T> paying(block: (caller: Job) -> T): T {
+        val caller = currentCoroutineContext().job
+        caller.ensureActive()
+        return withContext(NonCancellable) { withContext(Dispatchers.IO) { block(caller) } }
     }
 
     /** 구매 게임 스펙 — 자동/반자동(조 고정, 번호 자동)과 수동(조+지정번호). */
@@ -80,7 +91,7 @@ class PurchaseService720(
     }
 
     // round는 호출부(PurchaseLock 안)가 확정해 주입 — 서비스 내부 재계산 금지(TOCTOU 방지, 모든 경로 동일 회차).
-    private suspend fun purchaseGames(specs: List<GameSpec>, fallback: FallbackPolicy, round: Int): PurchaseResult720 {
+    private fun purchaseGames(specs: List<GameSpec>, fallback: FallbackPolicy, round: Int, caller: Job): PurchaseResult720 {
         require(specs.size in 1..5) { "게임 수는 1~5개여야 합니다: ${specs.size}" }
         // 세션 확립(el JSESSIONID 발급) + USER_ID 추출을 먼저 — freeze는 그 다음이어야 game.jsp 쿠키가 저장된다.
         val userId = establishGameSession()
@@ -97,10 +108,14 @@ class PurchaseService720(
             val tickets = mutableListOf<Ticket720>()
             var failure: PartialFailure? = null
             for ((i, spec) in specs.withIndex()) {
+                if (!caller.isActive) {
+                    if (tickets.isNotEmpty()) break
+                    caller.ensureActive()
+                }
                 val ticket = try {
                     purchaseOneGame(round, spec, userId, fallback)
                 } catch (e: Exception) {
-                    if (e is CancellationException || tickets.isEmpty()) throw e
+                    if (tickets.isEmpty()) throw e
                     failure = PartialFailure(failedGames = specs.size - i, cause = e)
                     break
                 }
@@ -117,12 +132,13 @@ class PurchaseService720(
      * 티켓은 응답 prchsLtNoInfoLstCn 행 수(N)로 판정: N=5 완전, 1≤N<5 부분(전액 원장·PartialFailure),
      * N=0/형식이상 결과 불명 throw. connPro 이후 실패는 명시 거절만 확정, 그 외 "결과 불명" 마커.
      */
-    private suspend fun purchaseSet(round: Int): PurchaseResult720 {   // round 주입, 폴백 개념 없음(자동번호 1개 배정)
+    private fun purchaseSet(round: Int, caller: Job): PurchaseResult720 {   // round 주입, 폴백 개념 없음(자동번호 1개 배정)
         val userId = establishGameSession()
         if (elJsessionId() == null) throw DhlotteryException("게임 세션 확립 실패 (로그인 상태를 확인하세요)")
         session.cookies.freeze("JSESSIONID")
         try {
             val number = assignSetNumber(round)
+            caller.ensureActive()
             return buySet(round, number, userId)
         } finally {
             session.cookies.unfreeze("JSESSIONID")
