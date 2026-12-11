@@ -307,14 +307,28 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
         duration = SnackbarDuration.Short,
     ) == SnackbarResult.ActionPerformed
 
-    fun applyAllAuto() {
-        val prev = committed.toList()
-        replaceSlots(List(5) { Slot720.FullAuto })
-        scope.launch {
-            if (undoRequested(R.string.snackbarAllAutoApplied)) {
-                replaceSlots(prev)
+    fun replaceAndSave(slots: List<Slot720>, message: Int) {
+        val previousSaved = vm.config.value
+        val previousEditor = editorConfig()
+        replaceSlots(slots)
+        snackbar.currentSnackbarData?.dismiss()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (!save(editorConfig())) return@launch
+            val appliedRevision = vm.config.value.revision
+            if (undoRequested(message) && !saving && vm.config.value.revision == appliedRevision) {
+                val restored = save(previousSaved)
+                val editor = if (restored) previousEditor else previousSaved
+                fallback = editor.fallback
+                setMode = editor.setMode
+                replaceSlots(editor.slots)
+                saved = restored && previousEditor == previousSaved
             }
         }
+    }
+
+    fun applyAllAuto() {
+        if (!hydrated || saving) return
+        replaceAndSave(List(5) { Slot720.FullAuto }, R.string.snackbarAllAutoApplied)
     }
 
     // 전부자동 가드: 수동/반자동 슬롯이 있으면 확인(FullAuto/Unset은 덮어써도 무손실 — 같은 완전자동/미설정).
@@ -339,22 +353,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
     fun doApplyToAll() {
         if (!hydrated || saving) return
         val ds = digits.map { it ?: return }
-        val previousSaved = vm.config.value
-        val previousEditor = editorConfig()
-        replaceSlots((1..5).map { Slot720.Manual(it, ds) })
-        snackbar.currentSnackbarData?.dismiss()
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            if (!save(editorConfig())) return@launch
-            val appliedRevision = vm.config.value.revision
-            if (undoRequested(R.string.snackbarAppliedToAll) && !saving && vm.config.value.revision == appliedRevision) {
-                val restored = save(previousSaved)
-                val editor = if (restored) previousEditor else previousSaved
-                fallback = editor.fallback
-                setMode = editor.setMode
-                replaceSlots(editor.slots)
-                saved = restored && previousEditor == previousSaved
-            }
-        }
+        replaceAndSave((1..5).map { Slot720.Manual(it, ds) }, R.string.snackbarAppliedToAll)
     }
     fun triggerApplyToAll() { if (needsApplyAllGuard) showApplyAllDialog = true else doApplyToAll() }
 
@@ -442,7 +441,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
 
                 // 전부 자동
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { triggerAllAuto() }, enabled = !allFullAuto && !locked) {
+                    TextButton(onClick = { triggerAllAuto() }, enabled = hydrated && !saving && !allFullAuto && !locked) {
                         Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.buttonAllAuto), fontWeight = FontWeight.Bold)
