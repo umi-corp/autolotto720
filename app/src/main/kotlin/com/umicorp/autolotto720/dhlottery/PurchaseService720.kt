@@ -108,8 +108,10 @@ class PurchaseService720(
             val tickets = mutableListOf<Ticket720>()
             var failure: PartialFailure? = null
             for ((i, spec) in specs.withIndex()) {
-                if (!caller.isActive && tickets.isNotEmpty()) break
-                caller.ensureActive()
+                if (!caller.isActive) {
+                    if (tickets.isNotEmpty()) break
+                    caller.ensureActive()
+                }
                 val ticket = try {
                     purchaseOneGame(round, spec, userId, fallback)
                 } catch (e: Exception) {
