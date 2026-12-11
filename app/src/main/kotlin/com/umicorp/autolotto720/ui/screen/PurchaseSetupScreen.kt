@@ -589,7 +589,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                         // saved=true라 미저장 CTA 가드까지 통과 → 워커가 옛 설정으로 결제. 저장 중 버튼 비활성화.
                         if (saving) return@Button
                         snackbar.currentSnackbarData?.takeIf {
-                            it.visuals.message == context.getString(R.string.snackbarAppliedToAll)
+                            it.visuals.message in listOf(R.string.snackbarAppliedToAll, R.string.snackbarAllAutoApplied).map(context::getString)
                         }?.dismiss()
                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                             if (save(editorConfig())) {
