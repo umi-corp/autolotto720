@@ -15,6 +15,7 @@ import com.umicorp.autolotto720.data.BudgetGuard
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.SecureStore
 import com.umicorp.autolotto720.dhlottery.AuthService
+import com.umicorp.autolotto720.dhlottery.DhlotteryException
 import com.umicorp.autolotto720.dhlottery.DhlotterySession
 import com.umicorp.autolotto720.dhlottery.Feature720
 import com.umicorp.autolotto720.dhlottery.PartialFailure
@@ -295,7 +296,7 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
     companion object {
         internal fun purchaseWarning(unconfirmedGames: Int, failure: PartialFailure?): String {
             if (unconfirmedGames == 0) return ""
-            val reason = failure?.cause?.message?.let { "\n사유: $it" }.orEmpty()
+            val reason = (failure?.cause as? DhlotteryException)?.message?.let { "\n사유: $it" }.orEmpty()
             if (failure == null || classifyPurchaseFailure(failure.cause) is PurchaseFailure.Rejected) {
                 return "\n⚠️ 나머지 ${unconfirmedGames}게임은 구매되지 않았습니다. 내역을 확인해주세요.$reason"
             }

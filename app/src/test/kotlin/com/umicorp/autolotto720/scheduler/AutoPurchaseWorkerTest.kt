@@ -36,7 +36,7 @@ class AutoPurchaseWorkerTest {
     @Test fun `skipped games are distinct from an unknown payment result`() {
         val warning = AutoPurchaseWorker.purchaseWarning(
             unconfirmedGames = 4,
-            failure = PartialFailure(failedGames = 3, cause = IOException()),
+            failure = PartialFailure(failedGames = 3, cause = IOException("Read timed out")),
         )
         assertEquals(
             "\n⚠️ 1게임은 구매되지 않았습니다." +
