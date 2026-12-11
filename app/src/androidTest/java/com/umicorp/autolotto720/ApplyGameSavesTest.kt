@@ -36,4 +36,23 @@ class ApplyGameSavesTest {
         assertEquals(listOf(first, Slot720.FullAuto) + List(3) { Slot720.Unset }, fresh.slots)
         screen.onNodeWithText(activity.getString(R.string.buttonSaveDone)).assertExists()
     }
+
+    @Test fun resettingAGamePersistsWithoutPressingSave() {
+        val activity = screen.activity
+        val app = activity.appContainer
+        val first = Slot720.Manual(1, listOf(0, 1, 2, 3, 4, 5))
+        val before = runBlocking {
+            app.ensureHydrated()
+            assertTrue(app.saveNumberConfig(listOf(first) + List(4) { Slot720.FullAuto }, FallbackPolicy.GIVE_UP, false))
+            app.numberConfig.value
+        }
+
+        screen.setContent { PurchaseSetupScreen() }
+        screen.onNodeWithText(activity.getString(R.string.buttonReset)).performScrollTo().performClick()
+
+        screen.waitUntil(5_000) { app.numberConfig.value.revision > before.revision }
+        val fresh = runBlocking { AppContainer(activity).also { it.ensureHydrated() }.numberConfig.value }
+        assertEquals(listOf(Slot720.Unset) + List(4) { Slot720.FullAuto }, fresh.slots)
+        screen.onNodeWithText(activity.getString(R.string.buttonSaveDone)).assertExists()
+    }
 }
