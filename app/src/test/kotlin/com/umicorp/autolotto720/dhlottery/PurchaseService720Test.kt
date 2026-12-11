@@ -3,6 +3,11 @@ package com.umicorp.autolotto720.dhlottery
 import com.umicorp.autolotto720.data.FallbackPolicy
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.Slot720
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -11,6 +16,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -253,5 +259,44 @@ class PurchaseService720Test {
         }
         val ex = runCatching { service().purchase(1, theRound()) }.exceptionOrNull()
         assertTrue(ex is DhlotteryException && ex.message!!.contains("결과 불명"))
+    }
+
+    /** [cancelAt] 경로 요청을 처리하는 동안 구매 코루틴을 취소한다 — WorkManager 중단과 같은 신호. */
+    private class CancellingDispatcher(private val cancelAt: String, private val happy: Dispatcher) : Dispatcher() {
+        val buyer = CompletableDeferred<Job>()
+        var connProCount = 0
+        override fun dispatch(req: RecordedRequest): MockResponse {
+            if (req.path == cancelAt) runBlocking { buyer.await().cancel() }
+            if (req.path == "/connPro.do") connProCount++
+            return happy.dispatch(req)
+        }
+    }
+
+    @Test
+    fun `cancellation during a payment stops later games and keeps the paid ticket`() = runBlocking {
+        val dispatcher = CancellingDispatcher("/connPro.do", happyDispatcher())
+        server.dispatcher = dispatcher
+        var result: PurchaseResult720? = null
+        val job = launch(Dispatchers.Default) { result = service().purchase(3, theRound()) }
+        dispatcher.buyer.complete(job)
+        job.join()
+        assertEquals(1, dispatcher.connProCount)
+        assertEquals(1, result?.tickets?.size)
+        assertEquals(1000, result?.amount)
+        assertNull(result?.partialFailure)
+    }
+
+    @Test
+    fun `cancellation before the first payment sends no connPro`() = runBlocking {
+        val dispatcher = CancellingDispatcher("/game/pension720/game.jsp", happyDispatcher())
+        server.dispatcher = dispatcher
+        var thrown: Throwable? = null
+        val job = launch(Dispatchers.Default) {
+            try { service().purchase(3, theRound()) } catch (e: Throwable) { thrown = e }
+        }
+        dispatcher.buyer.complete(job)
+        job.join()
+        assertEquals(0, dispatcher.connProCount)
+        assertTrue(thrown is CancellationException)
     }
 }

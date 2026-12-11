@@ -75,15 +75,15 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 runCatching { Notifications.show(ctx, "⚠️ AutoLotto720 오류", body, 99) }
                     .onFailure { if (it is CancellationException) throw it }
             }
-        }
-
-        // 2) 다음 주 알람 재등록 (one-shot 체인) — 자동구매 활성 시에만. 멱등이라 재시도 회차에 또 호출돼도 안전.
-        try {
-            if (store.getAutoEnabled()) AlarmScheduler(ctx).scheduleAutoPurchase()
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e   // 코루틴 취소는 삼키지 않는다(R2 N4).
-            runCatching { Notifications.show(ctx, "⚠️ AutoLotto720 오류", "알람 재등록에 실패했습니다.", 98) }
-                .onFailure { if (it is CancellationException) throw it }
+        } finally {
+            // 2) 다음 주 알람 재등록 (one-shot 체인) — 자동구매 활성 시에만. 멱등이라 재시도 회차에 또 호출돼도 안전.
+            try {
+                if (store.getAutoEnabled()) AlarmScheduler(ctx).scheduleAutoPurchase()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e   // 코루틴 취소는 삼키지 않는다(R2 N4).
+                runCatching { Notifications.show(ctx, "⚠️ AutoLotto720 오류", "알람 재등록에 실패했습니다.", 98) }
+                    .onFailure { if (it is CancellationException) throw it }
+            }
         }
 
         return result
@@ -197,7 +197,10 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 val r = try {
                     purchaseService.purchase(config, round)   // round 주입(TOCTOU 제거)
                 } catch (purchaseError: Exception) {
-                    if (purchaseError is CancellationException) throw purchaseError   // 취소는 [purchase]로 오분류하지 않는다(R3).
+                    if (purchaseError is CancellationException) {
+                        runCatching { store.clearPendingPurchase() }
+                        throw purchaseError
+                    }
                     when (classifyPurchaseFailure(purchaseError)) {
                         is PurchaseFailure.Rejected -> runCatching { store.clearPendingPurchase() }   // 무결제 확정 — PENDING 해제(clear 예외가 서버 거절 메시지를 prefs 예외로 덮지 않게 방호, 즉시구매와 대칭)
                         is PurchaseFailure.Unknown -> withContext(NonCancellable) {   // 결과 불명 — 가드 커밋 + 전액 원장 + PENDING 유지(즉시구매와 대칭, CE가 보상을 끊지 못하게)
@@ -245,12 +248,6 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 r to config.gameCount
             }
 
-            // 구매 후 잔액 체크 (락 밖, 실패 무시 — 원본 catch (_) {}). 취소는 삼키지 않는다(R3).
-            // 조회 실패(null)면 알림 없음 — 0으로 위장하면 허위 "잔액 부족"이 나가고 그날 진짜 알림이 막힌다.
-            runCatching {
-                auth.getBalance()?.let { BalanceAlert.checkAndNotify(ctx, it) }
-            }.onFailure { if (it is CancellationException) throw it }
-
             step = "notify"
             if (result.tickets.isEmpty()) {
                 // 지정번호 점유 + '구매 포기' 정책 → 산 게임 없음. 오류가 아니라 정책상 정상 결과이므로 안내만.
@@ -272,6 +269,12 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                     tab = Notifications.TAB_HISTORY,
                 )
             }
+
+            // 구매 후 잔액 체크 (락 밖, 실패 무시 — 원본 catch (_) {}). 취소는 삼키지 않는다(R3).
+            // 조회 실패(null)면 알림 없음 — 0으로 위장하면 허위 "잔액 부족"이 나가고 그날 진짜 알림이 막힌다.
+            runCatching {
+                auth.getBalance()?.let { BalanceAlert.checkAndNotify(ctx, it) }
+            }.onFailure { if (it is CancellationException) throw it }
         } catch (e: Exception) {
             if (e is CancellationException) throw e   // 취소는 [step] 래핑/오분류하지 않고 그대로 전파(R3).
             throw Exception("[$step] ${e.message ?: e}", e)  // cause 보존 — 알림 문구 판정에 쓴다
