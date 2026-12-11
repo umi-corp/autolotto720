@@ -129,7 +129,7 @@ import kotlinx.coroutines.launch
 private const val GROUP_NONE = -1   // 아무 조도 안 고른 draft(=Unset 편집 시작)
 private const val GROUP_AUTO = 0    // [자동] = FullAuto (번호도 자동 강제)
 
-// committed 확정본이 프로세스 사망(회전·강제종료)에도 살아남게 rememberSaveable로 승격(확정≠저장, 영속 store와 별개).
+// committed 확정본이 프로세스 사망(회전·강제종료)에도 살아남게 rememberSaveable로 승격.
 // 기존 NumberConfig720 JSON 직렬화를 재사용 — 슬롯 5개만 실어 나른다(fallback/revision은 별도 saveable).
 private val SlotListSaver: Saver<SnapshotStateList<Slot720>, String> = Saver(
     save = { NumberConfig720(it.toList(), FallbackPolicy.REASSIGN_ALL, NumberConfig720.CURRENT_SCHEMA, 0L).toJson() },
@@ -166,7 +166,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
     val instantState by vm.instantState.collectAsState()
 
     // committed: 저장/구매 대상 5슬롯(§3 타입). draft: 현재 슬롯의 미확정 편집 상태.
-    // rememberSaveable — 확정본·draft가 프로세스 사망에도 살아남는다(확정≠저장, 영속 store와 별개).
+    // rememberSaveable — 확정본·draft가 프로세스 사망에도 살아남는다.
     val committed = rememberSaveable(saver = SlotListSaver) {
         mutableStateListOf<Slot720>(Slot720.Unset, Slot720.Unset, Slot720.Unset, Slot720.Unset, Slot720.Unset)
     }
@@ -242,7 +242,26 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
 
     val confirmPop = remember { Animatable(1f) }
 
+    fun editorConfig() = vm.config.value.copy(slots = committed.toList(), fallback = fallback, setMode = setMode)
+
+    suspend fun save(target: NumberConfig720): Boolean {
+        saving = true
+        saved = false
+        return try {
+            val ok = vm.saveConfigAwait(target.slots, target.fallback, target.setMode)
+            saved = ok && editorConfig() == vm.config.value
+            ok
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        } finally {
+            saving = false
+        }
+    }
+
     fun confirmSlot() {
+        if (!hydrated || saving) return
         val slot = draftToSlot() ?: return
         // 확정 시점 동일 조+동일 6자리 수동 중복 차단(§6 F13).
         if (slot is Slot720.Manual && committed.withIndex().any { (i, s) ->
@@ -253,7 +272,6 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
             return
         }
         committed[currentSlot] = slot
-        saved = false
         // 다음 "미설정" 슬롯으로 이동(§4) — 이미 채워진 슬롯은 건너뛴다.
         currentSlot = ((currentSlot + 1)..4).firstOrNull { committed[it] == Slot720.Unset } ?: currentSlot
         // 확정 직전 전체 리드백(§5-4 F14) — 수동 확정본만 자릿값을 읽어준다.
@@ -265,6 +283,8 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
         syncDraftToSlot(currentSlot)
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         scope.launch { confirmPop.snapTo(0.92f); confirmPop.animateTo(1f, MotionSpecs.bouncy()) }
+        snackbar.currentSnackbarData?.dismiss()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { save(editorConfig()) }
     }
 
     fun replaceSlots(slots: List<Slot720>) {
@@ -304,24 +324,6 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
             applyAllAuto()
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             rollingAllAuto = false
-        }
-    }
-
-    fun editorConfig() = vm.config.value.copy(slots = committed.toList(), fallback = fallback, setMode = setMode)
-
-    suspend fun save(target: NumberConfig720): Boolean {
-        saving = true
-        saved = false
-        return try {
-            val ok = vm.saveConfigAwait(target.slots, target.fallback, target.setMode)
-            saved = ok && editorConfig() == vm.config.value
-            ok
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        } finally {
-            saving = false
         }
     }
 
@@ -503,7 +505,6 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                 }
                 Spacer(Modifier.height(24.dp))
 
-                // 확정("이 게임 적용") / 초기화 — 확정은 저장과 별개(§4).
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -516,7 +517,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                     ) { Text(stringResource(R.string.buttonReset), fontWeight = FontWeight.SemiBold) }
                     CtaButton(
                         onClick = { confirmSlot() },
-                        enabled = draftToSlot() != null && !locked,
+                        enabled = draftToSlot() != null && hydrated && !saving && !locked,
                         modifier = Modifier.weight(2f).graphicsLayer {
                             scaleX = confirmPop.value; scaleY = confirmPop.value
                         },
