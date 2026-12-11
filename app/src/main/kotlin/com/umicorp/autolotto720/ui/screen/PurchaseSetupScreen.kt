@@ -84,6 +84,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,6 +124,7 @@ import com.umicorp.autolotto720.ui.vm.PurchaseSetupViewModel.InstantState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 // 조 선택 센티넬 — 칩 [자동][1][2][3][4][5]의 상태값. 1..5는 고정 조.
@@ -343,6 +345,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
     LaunchedEffect(rollingAllAuto) {
         if (rollingAllAuto) {
             delay(950)
+            snapshotFlow { saving }.first { !it }
             applyAllAuto()
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             rollingAllAuto = false
