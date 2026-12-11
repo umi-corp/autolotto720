@@ -59,7 +59,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.umicorp.autolotto720.R
 import com.umicorp.autolotto720.data.AutoRunRecord
 import com.umicorp.autolotto720.data.WinningNumbers720
@@ -79,9 +78,8 @@ import com.umicorp.autolotto720.ui.util.localizedJoLabel
 import com.umicorp.autolotto720.ui.vm.HomeViewModel
 import kotlinx.coroutines.delay
 import java.time.Duration
-import java.time.Instant
 import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
+import java.util.Date
 
 /**
  * 홈 화면 — Lucky Gloss (Material 3 Expressive) 리디자인.
@@ -103,12 +101,7 @@ fun HomeScreen(modifier: Modifier = Modifier, onNavigateToNumbers: () -> Unit) {
     val threshold by vm.balanceAlertThreshold.collectAsState()
     val winning by vm.winning.collectAsState()
     val loadingNumbers by vm.loadingNumbers.collectAsState()
-    val notificationsOn = rememberNotificationsEnabled()
-    var lastAutoRun by remember { mutableStateOf<AutoRunRecord?>(null) }
-    LifecycleResumeEffect(Unit) {
-        lastAutoRun = vm.lastAutoRun()
-        onPauseOrDispose { }
-    }
+    val lastAutoRun = rememberOnResume { vm.lastAutoRun() }
 
     Scaffold(
         modifier = modifier,
@@ -164,10 +157,7 @@ fun HomeScreen(modifier: Modifier = Modifier, onNavigateToNumbers: () -> Unit) {
                 BalanceCard(balance, alertEnabled, threshold)
                 Spacer(Modifier.height(16.dp))
                 AutoStatusCard(autoEnabled, day, hour, minute)
-                if (autoEnabled && !notificationsOn) {
-                    Spacer(Modifier.height(12.dp))
-                    NotificationOffWarning()
-                }
+                NotificationOffWarning(autoEnabled, Modifier.padding(top = 12.dp))
                 lastAutoRun?.let {
                     Spacer(Modifier.height(16.dp))
                     LastAutoRunCard(it)
@@ -382,8 +372,6 @@ private fun AutoStatusCard(autoEnabled: Boolean, day: Int, hour: Int, minute: In
     }
 }
 
-private val RUN_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
-
 @Composable
 private fun LastAutoRunCard(record: AutoRunRecord) {
     Column {
@@ -391,7 +379,7 @@ private fun LastAutoRunCard(record: AutoRunRecord) {
         Spacer(Modifier.height(8.dp))
         SectionCard {
             Text(
-                Instant.ofEpochMilli(record.at).atZone(Round720.KST).format(RUN_TIME_FMT),
+                rememberRecordTimeFormat().format(Date(record.at)),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

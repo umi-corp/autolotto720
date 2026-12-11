@@ -335,21 +335,28 @@ fun StatusPill(
 @Composable
 fun warningInk(): Color = if (isSystemInDarkTheme()) LgWarnInkDark else LgWarnInk
 
-/** 앱 알림을 받을 수 있는가 — 시스템 설정에서 돌아오면 다시 읽는다. */
+/** 화면에 돌아올 때마다(시스템 설정·다른 프로세스가 바꾼 값) [read]를 다시 읽는다. */
+@Composable
+fun <T> rememberOnResume(read: () -> T): T {
+    var value by remember { mutableStateOf(read()) }
+    LifecycleResumeEffect(Unit) {
+        value = read()
+        onPauseOrDispose { }
+    }
+    return value
+}
+
 @Composable
 fun rememberNotificationsEnabled(): Boolean {
     val context = LocalContext.current
-    var enabled by remember { mutableStateOf(notificationsEnabled(context)) }
-    LifecycleResumeEffect(Unit) {
-        enabled = notificationsEnabled(context)
-        onPauseOrDispose { }
-    }
-    return enabled
+    return rememberOnResume { notificationsEnabled(context) }
 }
 
 /** 자동 구매는 켜져 있는데 알림이 막혀 결과를 받을 수 없다는 경고 + 시스템 알림 설정 이동. */
 @Composable
-fun NotificationOffWarning(modifier: Modifier = Modifier) {
+fun NotificationOffWarning(autoEnabled: Boolean, modifier: Modifier = Modifier) {
+    val notificationsOn = rememberNotificationsEnabled()
+    if (!autoEnabled || notificationsOn) return
     val context = LocalContext.current
     TonalCard(accent = LgAmber, modifier = modifier, contentPadding = PaddingValues(16.dp)) {
         Row(verticalAlignment = Alignment.Top) {

@@ -158,7 +158,6 @@ fun SettingsScreen(
     val balance by vm.balance.collectAsState()
     val loggedInUserId by vm.loggedInUserId.collectAsState()
     val autoEnabled by vm.autoEnabled.collectAsState()
-    val notificationsOn = rememberNotificationsEnabled()
     val autoGames by vm.autoGames.collectAsState()
     val day by vm.autoPurchaseDay.collectAsState()
     val hour by vm.autoPurchaseHour.collectAsState()
@@ -320,9 +319,7 @@ fun SettingsScreen(
                         if (v && !isIgnoringBatteryOptimizations(context)) requestIgnoreBatteryOptimizations(context)
                     },
                 )
-                if (autoEnabled && !notificationsOn) {
-                    NotificationOffWarning(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                }
+                NotificationOffWarning(autoEnabled, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 if (autoEnabled) {
                     HorizontalDivider()
                     ListItem(
@@ -723,12 +720,7 @@ internal fun <T> InlineDropdown(
 @Composable
 private fun PermissionRows() {
     val context = LocalContext.current
-    var exactGranted by remember { mutableStateOf(ExactAlarmPermission.canScheduleExactAlarms(context)) }
-
-    LifecycleResumeEffect(Unit) {
-        exactGranted = ExactAlarmPermission.canScheduleExactAlarms(context)
-        onPauseOrDispose { }
-    }
+    val exactGranted = rememberOnResume { ExactAlarmPermission.canScheduleExactAlarms(context) }
 
     val notifGranted = rememberNotificationsEnabled()
     val activity = LocalActivity.current
