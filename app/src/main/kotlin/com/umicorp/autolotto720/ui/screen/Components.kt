@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,13 +22,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -38,12 +45,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.umicorp.autolotto720.R
+import com.umicorp.autolotto720.ui.theme.LgAmber
 import com.umicorp.autolotto720.ui.theme.LgMutedPillInk
 import com.umicorp.autolotto720.ui.theme.LgOnWarnContainer
 import com.umicorp.autolotto720.ui.theme.LgOnWarnContainerDark
@@ -54,6 +66,8 @@ import com.umicorp.autolotto720.ui.theme.LgWarnInkDark
 import com.umicorp.autolotto720.ui.theme.MotionSpecs
 import com.umicorp.autolotto720.ui.theme.ctaGradient
 import com.umicorp.autolotto720.ui.theme.heroGradient
+import com.umicorp.autolotto720.ui.util.notificationsEnabled
+import com.umicorp.autolotto720.ui.util.openAppNotificationSettings
 import kotlinx.coroutines.delay
 
 // 동행복권 연금복권720+ 공식 볼 팔레트 — 흰 볼 + 자리별 색 테두리(사이트 CSS --d-wf-1n~6n 실측값).
@@ -320,6 +334,35 @@ fun StatusPill(
 /** 경고 글자색(주의 문구). */
 @Composable
 fun warningInk(): Color = if (isSystemInDarkTheme()) LgWarnInkDark else LgWarnInk
+
+/** 앱 알림을 받을 수 있는가 — 시스템 설정에서 돌아오면 다시 읽는다. */
+@Composable
+fun rememberNotificationsEnabled(): Boolean {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(notificationsEnabled(context)) }
+    LifecycleResumeEffect(Unit) {
+        enabled = notificationsEnabled(context)
+        onPauseOrDispose { }
+    }
+    return enabled
+}
+
+/** 자동 구매는 켜져 있는데 알림이 막혀 결과를 받을 수 없다는 경고 + 시스템 알림 설정 이동. */
+@Composable
+fun NotificationOffWarning(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    TonalCard(accent = LgAmber, modifier = modifier, contentPadding = PaddingValues(16.dp)) {
+        Row(verticalAlignment = Alignment.Top) {
+            Icon(Icons.Rounded.NotificationsOff, contentDescription = null, tint = warningInk(), modifier = Modifier.padding(top = 2.dp).size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.notificationOffWarning), color = warningInk(), style = MaterialTheme.typography.bodyMedium)
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(onClick = { openAppNotificationSettings(context) }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.buttonOpenNotificationSettings), fontWeight = FontWeight.Bold)
+        }
+    }
+}
 
 /** 볼드 섹션 헤더 (이모지 헤더 대체). 화면이 넘기는 이모지도 그대로 표시. */
 @Composable

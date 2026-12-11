@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.umicorp.autolotto720.AppContainer
 import com.umicorp.autolotto720.BudgetExceededException
+import com.umicorp.autolotto720.data.AutoRunRecord
 import com.umicorp.autolotto720.data.FallbackPolicy
 import com.umicorp.autolotto720.data.Ledger
 import com.umicorp.autolotto720.data.LedgerSummary
@@ -59,6 +60,8 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     val autoPurchaseMinute = container.autoPurchaseMinute
     val balanceAlertEnabled = container.balanceAlertEnabled
     val balanceAlertThreshold = container.balanceAlertThreshold
+
+    fun lastAutoRun(): AutoRunRecord? = container.store.getLastAutoRun()
 
     /** 지금 판매 중(=다가오는 추첨)인 회차. 카운트다운 헤더용. */
     val currentRound: Int get() = Round720.getUpcomingDrawRound()

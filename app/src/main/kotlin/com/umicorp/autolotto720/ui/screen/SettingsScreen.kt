@@ -6,10 +6,12 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
@@ -102,7 +104,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.umicorp.autolotto720.BuildConfig
 import com.umicorp.autolotto720.R
@@ -116,10 +119,14 @@ import com.umicorp.autolotto720.ui.theme.LgInk
 import com.umicorp.autolotto720.ui.theme.LgTeal
 import com.umicorp.autolotto720.ui.theme.LgTealInk
 import com.umicorp.autolotto720.ui.theme.MotionSpecs
+import com.umicorp.autolotto720.ui.util.canAskNotificationPermission
 import com.umicorp.autolotto720.ui.util.formatNumber
 import com.umicorp.autolotto720.ui.util.launchActivitySafely
 import com.umicorp.autolotto720.ui.util.formatPurchaseSchedule
 import com.umicorp.autolotto720.ui.util.localizedDayNames
+import com.umicorp.autolotto720.ui.util.notificationsEnabled
+import com.umicorp.autolotto720.ui.util.openAppNotificationSettings
+import com.umicorp.autolotto720.ui.util.shouldOpenSettingsAfterDenial
 import com.umicorp.autolotto720.ui.vm.SettingsViewModel
 import com.umicorp.autolotto720.ui.vm.SettingsViewModel.LoginState
 import kotlinx.coroutines.launch
@@ -152,6 +159,7 @@ fun SettingsScreen(
     val balance by vm.balance.collectAsState()
     val loggedInUserId by vm.loggedInUserId.collectAsState()
     val autoEnabled by vm.autoEnabled.collectAsState()
+    val notificationsOn = rememberNotificationsEnabled()
     val autoGames by vm.autoGames.collectAsState()
     val day by vm.autoPurchaseDay.collectAsState()
     val hour by vm.autoPurchaseHour.collectAsState()
@@ -313,6 +321,9 @@ fun SettingsScreen(
                         if (v && !isIgnoringBatteryOptimizations(context)) requestIgnoreBatteryOptimizations(context)
                     },
                 )
+                if (autoEnabled && !notificationsOn) {
+                    NotificationOffWarning(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                }
                 if (autoEnabled) {
                     HorizontalDivider()
                     ListItem(
@@ -722,8 +733,12 @@ private fun PermissionRows() {
         onPauseOrDispose { }
     }
 
+    val activity = LocalActivity.current
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        notifGranted = granted || notificationsEnabled(context)
+        notifGranted = notificationsEnabled(context)
+        val rationale = activity != null &&
+            ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+        if (shouldOpenSettingsAfterDenial(granted, rationale)) openAppNotificationSettings(context)
     }
 
     PermissionRow(
@@ -732,7 +747,9 @@ private fun PermissionRows() {
         desc = stringResource(R.string.permissionNotificationDesc),
         granted = notifGranted,
         onRequest = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val permissionGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            if (canAskNotificationPermission(Build.VERSION.SDK_INT, permissionGranted)) {
                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
                 openAppNotificationSettings(context)
@@ -925,16 +942,6 @@ internal fun openUrl(context: Context, url: String) =
 // Custom Tabs 미지원 브라우저는 같은 인텐트를 일반 ACTION_VIEW로 연다.
 private fun openInCustomTab(context: Context, url: String) =
     context.launchActivitySafely(CustomTabsIntent.Builder().setShareState(CustomTabsIntent.SHARE_STATE_OFF).build().intent.setData(Uri.parse(url)))
-
-private fun notificationsEnabled(context: Context): Boolean =
-    NotificationManagerCompat.from(context).areNotificationsEnabled()
-
-private fun openAppNotificationSettings(context: Context) {
-    context.launchActivitySafely(
-        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-    )
-}
 
 private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
     val pm = context.getSystemService(PowerManager::class.java)

@@ -420,4 +420,7 @@
     <string name="chargeReasonR22">처리 지연 뒤 확인을 요청했지만 결과를 받지 못했습니다.</string>
     <string name="chargeReasonR23">5분을 기다려도 예치금이 늘지 않았습니다.</string>
     <string name="chargeReasonR24">충전 중에 앱이 종료됐습니다.</string>
+    <string name="notificationOffWarning">앱 알림이 꺼져 있어 자동 구매 결과 알림을 받을 수 없습니다</string>
+    <string name="buttonOpenNotificationSettings">알림 설정 열기</string>
+    <string name="lastAutoRunTitle">마지막 자동 구매 결과</string>
 </resources>
