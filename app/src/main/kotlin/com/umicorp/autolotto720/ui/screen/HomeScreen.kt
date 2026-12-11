@@ -60,6 +60,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.umicorp.autolotto720.R
+import com.umicorp.autolotto720.data.AutoRunRecord
 import com.umicorp.autolotto720.data.WinningNumbers720
 import com.umicorp.autolotto720.dhlottery.Round720
 import com.umicorp.autolotto720.ui.appViewModel
@@ -78,6 +79,7 @@ import com.umicorp.autolotto720.ui.vm.HomeViewModel
 import kotlinx.coroutines.delay
 import java.time.Duration
 import java.time.ZonedDateTime
+import java.util.Date
 
 /**
  * 홈 화면 — Lucky Gloss (Material 3 Expressive) 리디자인.
@@ -99,6 +101,7 @@ fun HomeScreen(modifier: Modifier = Modifier, onNavigateToNumbers: () -> Unit) {
     val threshold by vm.balanceAlertThreshold.collectAsState()
     val winning by vm.winning.collectAsState()
     val loadingNumbers by vm.loadingNumbers.collectAsState()
+    val lastAutoRun = rememberOnResume { vm.lastAutoRun() }
 
     Scaffold(
         modifier = modifier,
@@ -154,6 +157,11 @@ fun HomeScreen(modifier: Modifier = Modifier, onNavigateToNumbers: () -> Unit) {
                 BalanceCard(balance, alertEnabled, threshold)
                 Spacer(Modifier.height(16.dp))
                 AutoStatusCard(autoEnabled, day, hour, minute)
+                NotificationOffWarning(autoEnabled, Modifier.padding(top = 12.dp))
+                lastAutoRun?.let {
+                    Spacer(Modifier.height(16.dp))
+                    LastAutoRunCard(it)
+                }
                 Spacer(Modifier.height(20.dp))
                 CtaButton(onClick = onNavigateToNumbers) {
                     Text(
@@ -360,6 +368,25 @@ private fun AutoStatusCard(autoEnabled: Boolean, day: Int, hour: Int, minute: In
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun LastAutoRunCard(record: AutoRunRecord) {
+    Column {
+        SectionHeader(stringResource(R.string.lastAutoRunTitle))
+        Spacer(Modifier.height(8.dp))
+        SectionCard {
+            Text(
+                rememberRecordTimeFormat().format(Date(record.at)),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(record.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(record.body, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

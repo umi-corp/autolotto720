@@ -195,7 +195,7 @@ internal fun resultSpec(result: ChargeResult): ResultSpec = when (result) {
 
 /** 기록 일시 표기(앱 언어, KST). 예: ko "11월 29일 (토) 08:00". */
 @Composable
-private fun rememberRecordTimeFormat(): DateFormat {
+internal fun rememberRecordTimeFormat(): DateFormat {
     val locale = LocalConfiguration.current.locales[0]
     return remember(locale) {
         DateFormat.getInstanceForSkeleton("MMMdEEEHHmm", locale).apply { timeZone = TimeZone.getTimeZone(LEDGER_ZONE.id) }

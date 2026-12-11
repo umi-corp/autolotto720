@@ -47,6 +47,8 @@ object SecureKeys {
      *  무결제(안전측)라 수용. 빈발 시 userId를 넣어 계정 일치 시에만 차단으로 승급. */
     const val PENDING_PURCHASE = "pending_purchase"
 
+    const val LAST_AUTO_RUN = "last_auto_run"
+
     /** 네이티브 전용 — 문의 게시판 기기 키(로그 금지)와 상태 "확인 필요". ALL(이관 목록) 미포함. */
     const val SUPPORT_KEY = "support_key"
     const val SUPPORT_CHECK_NEEDED = "support_check_needed"
@@ -251,6 +253,11 @@ class SecureStore internal constructor(context: Context, preferences: SharedPref
     fun setPendingPurchase(json: String): Boolean = prefs.edit().putString(SecureKeys.PENDING_PURCHASE, json).commit()
     /** money-path: commit() 반환으로 해제 성공을 확인 — false면 PENDING이 디스크에 남아 호출부가 "해소됨"으로 보고하면 안 된다. */
     fun clearPendingPurchase(): Boolean = prefs.edit().remove(SecureKeys.PENDING_PURCHASE).commit()
+
+    fun getLastAutoRun(): AutoRunRecord? = AutoRunRecord.fromJson(read(SecureKeys.LAST_AUTO_RUN))
+
+    fun setLastAutoRun(record: AutoRunRecord): Boolean =
+        prefs.edit().putString(SecureKeys.LAST_AUTO_RUN, record.toJson()).commit()
 
     // === 문의 게시판 ===
 

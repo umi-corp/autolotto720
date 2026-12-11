@@ -1,5 +1,6 @@
 package com.umicorp.autolotto720.scheduler
 
+import com.umicorp.autolotto720.dhlottery.DhlotteryException
 import com.umicorp.autolotto720.dhlottery.PartialFailure
 import com.umicorp.autolotto720.dhlottery.Round720
 import org.junit.Assert.assertEquals
@@ -35,11 +36,23 @@ class AutoPurchaseWorkerTest {
     @Test fun `skipped games are distinct from an unknown payment result`() {
         val warning = AutoPurchaseWorker.purchaseWarning(
             unconfirmedGames = 4,
-            failure = PartialFailure(failedGames = 3, cause = IOException()),
+            failure = PartialFailure(failedGames = 3, cause = IOException("Read timed out")),
         )
         assertEquals(
             "\n⚠️ 1게임은 구매되지 않았습니다." +
                 "\n⚠️ 나머지 3게임은 결과를 확인하지 못했습니다. 내역을 확인해주세요.",
+            warning,
+        )
+    }
+
+    @Test fun `partial failure carries its reason`() {
+        val warning = AutoPurchaseWorker.purchaseWarning(
+            unconfirmedGames = 4,
+            failure = PartialFailure(failedGames = 4, cause = DhlotteryException("주문 생성 실패(code=302): 판매 마감")),
+        )
+        assertEquals(
+            "\n⚠️ 나머지 4게임은 구매되지 않았습니다. 내역을 확인해주세요." +
+                "\n사유: 주문 생성 실패(code=302): 판매 마감",
             warning,
         )
     }
