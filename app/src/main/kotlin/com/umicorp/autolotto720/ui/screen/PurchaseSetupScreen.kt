@@ -84,6 +84,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,6 +124,7 @@ import com.umicorp.autolotto720.ui.vm.PurchaseSetupViewModel.InstantState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 // 조 선택 센티넬 — 칩 [자동][1][2][3][4][5]의 상태값. 1..5는 고정 조.
@@ -307,14 +309,28 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
         duration = SnackbarDuration.Short,
     ) == SnackbarResult.ActionPerformed
 
-    fun applyAllAuto() {
-        val prev = committed.toList()
-        replaceSlots(List(5) { Slot720.FullAuto })
-        scope.launch {
-            if (undoRequested(R.string.snackbarAllAutoApplied)) {
-                replaceSlots(prev)
+    fun replaceAndSave(slots: List<Slot720>, message: Int) {
+        val previousSaved = vm.config.value
+        val previousEditor = editorConfig()
+        replaceSlots(slots)
+        snackbar.currentSnackbarData?.dismiss()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (!save(editorConfig())) return@launch
+            val appliedRevision = vm.config.value.revision
+            if (undoRequested(message) && !saving && vm.config.value.revision == appliedRevision) {
+                val restored = save(previousSaved)
+                val editor = if (restored) previousEditor else previousSaved
+                fallback = editor.fallback
+                setMode = editor.setMode
+                replaceSlots(editor.slots)
+                saved = restored && previousEditor == previousSaved
             }
         }
+    }
+
+    fun applyAllAuto() {
+        if (!hydrated || saving) return
+        replaceAndSave(List(5) { Slot720.FullAuto }, R.string.snackbarAllAutoApplied)
     }
 
     // 전부자동 가드: 수동/반자동 슬롯이 있으면 확인(FullAuto/Unset은 덮어써도 무손실 — 같은 완전자동/미설정).
@@ -329,6 +345,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
     LaunchedEffect(rollingAllAuto) {
         if (rollingAllAuto) {
             delay(950)
+            snapshotFlow { saving }.first { !it }
             applyAllAuto()
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             rollingAllAuto = false
@@ -339,22 +356,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
     fun doApplyToAll() {
         if (!hydrated || saving) return
         val ds = digits.map { it ?: return }
-        val previousSaved = vm.config.value
-        val previousEditor = editorConfig()
-        replaceSlots((1..5).map { Slot720.Manual(it, ds) })
-        snackbar.currentSnackbarData?.dismiss()
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            if (!save(editorConfig())) return@launch
-            val appliedRevision = vm.config.value.revision
-            if (undoRequested(R.string.snackbarAppliedToAll) && !saving && vm.config.value.revision == appliedRevision) {
-                val restored = save(previousSaved)
-                val editor = if (restored) previousEditor else previousSaved
-                fallback = editor.fallback
-                setMode = editor.setMode
-                replaceSlots(editor.slots)
-                saved = restored && previousEditor == previousSaved
-            }
-        }
+        replaceAndSave((1..5).map { Slot720.Manual(it, ds) }, R.string.snackbarAppliedToAll)
     }
     fun triggerApplyToAll() { if (needsApplyAllGuard) showApplyAllDialog = true else doApplyToAll() }
 
@@ -442,7 +444,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
 
                 // 전부 자동
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { triggerAllAuto() }, enabled = !allFullAuto && !locked) {
+                    TextButton(onClick = { triggerAllAuto() }, enabled = hydrated && !saving && !allFullAuto && !locked) {
                         Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.buttonAllAuto), fontWeight = FontWeight.Bold)
@@ -587,7 +589,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                         // saved=true라 미저장 CTA 가드까지 통과 → 워커가 옛 설정으로 결제. 저장 중 버튼 비활성화.
                         if (saving) return@Button
                         snackbar.currentSnackbarData?.takeIf {
-                            it.visuals.message == context.getString(R.string.snackbarAppliedToAll)
+                            it.visuals.message in listOf(R.string.snackbarAppliedToAll, R.string.snackbarAllAutoApplied).map(context::getString)
                         }?.dismiss()
                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                             if (save(editorConfig())) {

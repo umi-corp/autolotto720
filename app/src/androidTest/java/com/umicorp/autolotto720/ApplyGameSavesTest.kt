@@ -1,6 +1,7 @@
 package com.umicorp.autolotto720
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -54,5 +55,29 @@ class ApplyGameSavesTest {
         val fresh = runBlocking { AppContainer(activity).also { it.ensureHydrated() }.numberConfig.value }
         assertEquals(listOf(Slot720.Unset) + List(4) { Slot720.FullAuto }, fresh.slots)
         screen.onNodeWithText(activity.getString(R.string.buttonSaveDone)).assertExists()
+    }
+
+    @Test fun allAutoPersistsWithoutPressingSaveAndUndoRestoresIt() {
+        val activity = screen.activity
+        val app = activity.appContainer
+        val previous = listOf(Slot720.Manual(1, listOf(0, 1, 2, 3, 4, 5))) + List(4) { Slot720.Unset }
+        runBlocking {
+            app.ensureHydrated()
+            assertTrue(app.saveNumberConfig(previous, FallbackPolicy.GIVE_UP, false))
+        }
+        fun freshConfig() = runBlocking { AppContainer(activity).also { it.ensureHydrated() }.numberConfig.value }
+
+        screen.setContent { PurchaseSetupScreen() }
+        screen.onNodeWithText(activity.getString(R.string.buttonAllAuto)).performScrollTo().performClick()
+        screen.onNodeWithText(activity.getString(R.string.buttonOverwrite)).performClick()
+        val undo = hasText(activity.getString(R.string.snackbarUndoAction))
+        screen.waitUntil(5_000) { screen.onAllNodes(undo).fetchSemanticsNodes().isNotEmpty() }
+        val applied = freshConfig()
+        assertEquals(List(5) { Slot720.FullAuto }, applied.slots)
+        screen.onNodeWithText(activity.getString(R.string.buttonSaveDone)).assertExists()
+
+        screen.onNodeWithText(activity.getString(R.string.snackbarUndoAction)).performClick()
+        screen.waitUntil(5_000) { app.numberConfig.value.revision > applied.revision }
+        assertEquals(previous, freshConfig().slots)
     }
 }
