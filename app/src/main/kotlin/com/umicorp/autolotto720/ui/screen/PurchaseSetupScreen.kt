@@ -287,6 +287,14 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { save(editorConfig()) }
     }
 
+    fun resetSlot() {
+        if (!hydrated || saving) return
+        committed[currentSlot] = Slot720.Unset
+        syncDraftToSlot(currentSlot)
+        snackbar.currentSnackbarData?.dismiss()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { save(editorConfig()) }
+    }
+
     fun replaceSlots(slots: List<Slot720>) {
         for (i in slots.indices) committed[i] = slots[i]
         saved = false
@@ -510,8 +518,8 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedButton(
-                        onClick = { committed[currentSlot] = Slot720.Unset; saved = false; syncDraftToSlot(currentSlot) },
-                        enabled = !locked,
+                        onClick = { resetSlot() },
+                        enabled = hydrated && !saving && !locked,
                         modifier = Modifier.weight(1f).height(56.dp),
                         shape = CircleShape,
                     ) { Text(stringResource(R.string.buttonReset), fontWeight = FontWeight.SemiBold) }
