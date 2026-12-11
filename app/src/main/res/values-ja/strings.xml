@@ -412,7 +412,7 @@
     <string name="chargeReasonR22">処理遅延の後に確認を依頼しましたが、結果を受け取れませんでした。</string>
     <string name="chargeReasonR23">5分待っても預り金が増えませんでした。</string>
     <string name="chargeReasonR24">チャージ中にアプリが終了しました。</string>
-    <string name="notificationOffWarning">アプリの通知がオフのため、自動購入の購入結果通知を受信できません</string>
+    <string name="notificationOffWarning">アプリの通知がオフのため、自動購入の結果通知を受信できません</string>
     <string name="buttonOpenNotificationSettings">通知設定を開く</string>
     <string name="lastAutoRunTitle">前回の自動購入結果</string>
 </resources>

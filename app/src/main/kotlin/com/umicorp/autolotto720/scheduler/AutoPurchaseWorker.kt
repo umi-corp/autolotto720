@@ -73,7 +73,7 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
             } else {
                 val body = failureBody(msg, e.isConnectivityFailure())
                 // 알림 표시 실패가 아래 알람 재등록을 막지 않도록 방어 — show가 throw해도 체인은 이어진다(R2 N2).
-                runCatching { report("⚠️ AutoLotto720 오류", body, 99) }
+                runCatching { notifyAndRecord("⚠️ AutoLotto720 오류", body, 99) }
                     .onFailure { if (it is CancellationException) throw it }
             }
         } finally {
@@ -90,9 +90,12 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
         return result
     }
 
-    /** 결과 알림을 띄우고 홈의 마지막 실행 카드에 남긴다. 기록 실패가 알림을 막지 않는다. */
-    private fun report(title: String, body: String, id: Int, tab: String? = null) {
+    private fun recordRun(title: String, body: String) {
         runCatching { store.setLastAutoRun(AutoRunRecord(System.currentTimeMillis(), title, body)) }
+    }
+
+    private fun notifyAndRecord(title: String, body: String, id: Int, tab: String? = null) {
+        recordRun(title, body)
         Notifications.show(ctx, title, body, id, tab = tab)
     }
 
@@ -135,7 +138,7 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 step = "sales_close_guard"
                 if (isSalesClosed(now)) {
                     // Doze 지연 등으로 목 17:00 이후 실행돼 스킵 — 침묵 종료 대신 통지한다(R2 N7). 다음 주 알람은 계속 재등록.
-                    report(
+                    notifyAndRecord(
                         "⚠️ AutoLotto720 자동구매 건너뜀",
                         "판매 마감 시간(목 17:00) 이후 실행되어 이번 회차 자동구매를 건너뛰었습니다. 구매 시각 설정을 확인해주세요.",
                         3,
@@ -157,7 +160,7 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 // 직전 자동구매 결과 불명(PENDING 잔존)이면 같은 회차 재구매 금지 — 내역 확인 유도.
                 val pending = parsePending(store.getPendingPurchase())
                 if (pending?.round == round) {
-                    report(
+                    notifyAndRecord(
                         "⚠️ AutoLotto720 확인 필요",
                         "직전 자동구매 결과가 확인되지 않았습니다. 구매 내역을 확인해주세요.",
                         2,
@@ -171,7 +174,7 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 val attempt = attemptAmount(config)
                 val ledger = BudgetGuard.parseLedger(store.getSpendLedger())
                 if (!BudgetGuard.check(ledger, today, round, attempt, store.getDailyBudget(), store.getWeeklyBudget(), pending)) {
-                    report(
+                    notifyAndRecord(
                         "ℹ️ AutoLotto720 예산 한도",
                         "설정한 예산 한도에 도달해 이번 회차 자동구매를 건너뛰었습니다.",
                         2,
@@ -185,7 +188,13 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
 
                 // 예치금 자동 충전(실험): 충전이 필요하면 여기서 한 번만 시도한다. false = 이번 회차는 사지 않는다.
                 step = "charge"
-                if (!AutoChargeStep.chargeIfNeeded(ctx, store, session, auth, userId, round, attempt)) return
+                if (!AutoChargeStep.chargeIfNeeded(ctx, store, session, auth, userId, round, attempt)) {
+                    recordRun(
+                        "ℹ️ AutoLotto720 이번 회차 미구매",
+                        "예치금 자동 충전 단계에서 멈춰 이번 회차 자동구매를 건너뛰었습니다. 설정의 예치금 자동 충전 › 충전 기록을 확인해주세요.",
+                    )
+                    return
+                }
 
                 step = "pending_write"
                 // connPro 진입 전 선기록 — 결과 불명·프로세스 사망 시 이 회차 재결제 차단. login(무결제) 뒤·purchase(connPro) 앞이라
@@ -255,7 +264,7 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
             step = "notify"
             if (result.tickets.isEmpty()) {
                 // 지정번호 점유 + '구매 포기' 정책 → 산 게임 없음. 오류가 아니라 정책상 정상 결과이므로 안내만.
-                report(
+                notifyAndRecord(
                     "ℹ️ AutoLotto720 이번 회차 미구매",
                     "제 ${result.round}회 · 지정한 번호가 이미 판매되어 '구매 포기' 정책에 따라 구매하지 않았습니다.",
                     1,
@@ -264,7 +273,7 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
             } else {
                 val ticketLines = result.tickets.joinToString("\n") { "${it.jo}조 ${it.number}" }
                 val partialLine = purchaseWarning(requestedGames - result.tickets.size, result.partialFailure)
-                report(
+                notifyAndRecord(
                     "🎰 AutoLotto720 자동 구매 완료!",
                     "제 ${result.round}회 · ${result.tickets.size}게임\n$ticketLines$partialLine",
                     1,
@@ -286,13 +295,15 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
     companion object {
         internal fun purchaseWarning(unconfirmedGames: Int, failure: PartialFailure?): String {
             if (unconfirmedGames == 0) return ""
+            val reason = failure?.cause?.message?.let { "\n사유: $it" }.orEmpty()
             if (failure == null || classifyPurchaseFailure(failure.cause) is PurchaseFailure.Rejected) {
-                return "\n⚠️ 나머지 ${unconfirmedGames}게임은 구매되지 않았습니다. 내역을 확인해주세요."
+                return "\n⚠️ 나머지 ${unconfirmedGames}게임은 구매되지 않았습니다. 내역을 확인해주세요.$reason"
             }
             val skipped = unconfirmedGames - failure.failedGames
             return buildString {
                 if (skipped > 0) append("\n⚠️ ${skipped}게임은 구매되지 않았습니다.")
                 append("\n⚠️ 나머지 ${failure.failedGames}게임은 결과를 확인하지 못했습니다. 내역을 확인해주세요.")
+                append(reason)
             }
         }
 

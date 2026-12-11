@@ -124,7 +124,6 @@ import com.umicorp.autolotto720.ui.util.formatNumber
 import com.umicorp.autolotto720.ui.util.launchActivitySafely
 import com.umicorp.autolotto720.ui.util.formatPurchaseSchedule
 import com.umicorp.autolotto720.ui.util.localizedDayNames
-import com.umicorp.autolotto720.ui.util.notificationsEnabled
 import com.umicorp.autolotto720.ui.util.openAppNotificationSettings
 import com.umicorp.autolotto720.ui.util.shouldOpenSettingsAfterDenial
 import com.umicorp.autolotto720.ui.vm.SettingsViewModel
@@ -724,21 +723,20 @@ internal fun <T> InlineDropdown(
 @Composable
 private fun PermissionRows() {
     val context = LocalContext.current
-    var notifGranted by remember { mutableStateOf(notificationsEnabled(context)) }
     var exactGranted by remember { mutableStateOf(ExactAlarmPermission.canScheduleExactAlarms(context)) }
 
     LifecycleResumeEffect(Unit) {
-        notifGranted = notificationsEnabled(context)
         exactGranted = ExactAlarmPermission.canScheduleExactAlarms(context)
         onPauseOrDispose { }
     }
 
+    val notifGranted = rememberNotificationsEnabled()
     val activity = LocalActivity.current
+    fun rationale() = activity != null &&
+        ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+    var rationaleBefore by remember { mutableStateOf(false) }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        notifGranted = notificationsEnabled(context)
-        val rationale = activity != null &&
-            ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
-        if (shouldOpenSettingsAfterDenial(granted, rationale)) openAppNotificationSettings(context)
+        if (shouldOpenSettingsAfterDenial(granted, rationaleBefore, rationale())) openAppNotificationSettings(context)
     }
 
     PermissionRow(
@@ -750,6 +748,7 @@ private fun PermissionRows() {
             val permissionGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED
             if (canAskNotificationPermission(Build.VERSION.SDK_INT, permissionGranted)) {
+                rationaleBefore = rationale()
                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
                 openAppNotificationSettings(context)

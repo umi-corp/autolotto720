@@ -413,6 +413,6 @@
     <string name="chargeReasonR23">The deposit didn\'t increase after waiting 5 minutes.</string>
     <string name="chargeReasonR24">The app closed during the charge.</string>
     <string name="notificationOffWarning">App notifications are off, so you won\'t receive auto purchase results</string>
-    <string name="buttonOpenNotificationSettings">Open Notification Settings</string>
+    <string name="buttonOpenNotificationSettings">Open notification settings</string>
     <string name="lastAutoRunTitle">Last Auto Purchase Result</string>
 </resources>
