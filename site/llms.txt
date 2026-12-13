@@ -13,7 +13,7 @@
 - History: last 3 months loaded automatically, up to 1 year on request.
 - Totals: a card at the top of the History tab shows the amount spent on past purchases, lump-sum winnings and winnings vs. spent, from the records DHLottery still keeps, loaded back as far as January 1 five years earlier; the card shows the start date. Annuity wins (1st, 2nd, bonus) are shown as a count, not an amount. A monthly view shows each month's spending and winnings as bars, one year per page.
 - Security: account credentials are encrypted with Android Keystore and stored only on the device; they are used only to sign in to DHLottery and are not sent to any AutoLotto720 or third-party server.
-- Distribution: not on Google Play (Google Play's gambling policy does not allow lottery purchase apps). The APK is published on GitHub Releases (https://github.com/umi-corp/autolotto720/releases/latest); the app updates itself after verifying the package name and signature.
+- Distribution: not on Google Play (Google Play's gambling policy does not allow lottery purchase apps). The APK is published on GitHub Releases (https://github.com/umi-corp/autolotto720/releases/latest); the app announces new versions, and its Update button opens the new APK download in the browser.
 - Screen languages: Korean, English, Japanese (push notifications are Korean only). No iPhone app.
 - License: MIT. Source: https://github.com/umi-corp/autolotto720
 
