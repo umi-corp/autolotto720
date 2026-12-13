@@ -221,11 +221,10 @@
     <string name="cdShowPassword">Show password</string>
     <string name="cdHidePassword">Hide password</string>
 
-    <!-- In-app update (sideload) -->
+    <!-- Update notice -->
     <string name="updateAvailableTitle">New version %1$s</string>
     <string name="buttonUpdateNow">Update</string>
     <string name="buttonUpdateLater">Later</string>
-    <string name="updateDownloading">Downloading…</string>
 
     <!-- Instant purchase (CTA under the save button on the Numbers tab) -->
     <string name="buttonInstantPurchase">⚡ Buy Now</string>

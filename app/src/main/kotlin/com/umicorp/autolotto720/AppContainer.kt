@@ -153,12 +153,9 @@ class AppContainer(context: Context) {
     private val _lastPurchasedRound = MutableStateFlow(0)
     val lastPurchasedRound: StateFlow<Int> = _lastPurchasedRound.asStateFlow()
 
-    // === 인앱 업데이트 (사이드로드 배포) ===
+    // === 업데이트 안내 ===
     private val _updateInfo = MutableStateFlow<UpdateInfo?>(null)
     val updateInfo: StateFlow<UpdateInfo?> = _updateInfo.asStateFlow()
-
-    private val _updateProgress = MutableStateFlow<Float?>(null)  // null=대기, 0..1=다운로드 중
-    val updateProgress: StateFlow<Float?> = _updateProgress.asStateFlow()
 
     // === 프로세스 스코프 하이드레이션 (645 crosscheck 포트: rememberSaveable 복원으로 스플래시가
     //     스킵돼도 AppRoot가 재호출 — 성공 1회, 실패는 재시도 가능해야 한다) ===
@@ -237,15 +234,6 @@ class AppContainer(context: Context) {
     }
 
     fun dismissUpdate() { _updateInfo.value = null }
-
-    /** 감지된 업데이트 APK 다운로드 → 성공 시 File. 진행률은 [updateProgress]. */
-    suspend fun downloadUpdate(context: Context): File? {
-        val info = _updateInfo.value ?: return null
-        _updateProgress.value = 0f
-        val file = AppUpdater.download(context, info.downloadUrl) { p -> _updateProgress.value = p }
-        _updateProgress.value = null
-        return file
-    }
 
     // === 문의 게시판 (docs/DESIGN-support-board.md) ===
 

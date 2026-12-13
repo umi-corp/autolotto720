@@ -29,7 +29,7 @@
 - **모던 디자인** — Material 3 Expressive 'Lucky Gloss' 룩 + 720 전용 'Neon Vault' 팔레트,
   네이티브 Jetpack Compose · 스프링 인터랙션
 - **다국어** — 한국어 · English · 日本語
-- **자동 업데이트** — 앱 내에서 새 버전 원탭 설치 (사이드로드 배포, 서명 검증 후 설치)
+- **업데이트 안내** — 앱에서 새 버전을 알리고 브라우저에서 APK를 다운로드합니다.
 
 ## 📱 스크린샷
 
@@ -92,7 +92,7 @@ app/src/main/kotlin/com/umicorp/autolotto720/
 │   ├── SchedulerReceivers.kt    # 부팅·앱 업데이트 시 알람 복원
 │   └── Notifications.kt         # 알림 (구매/당첨/잔액)
 ├── update/
-│   └── AppUpdater.kt            # 인앱 업데이트 (GitHub 릴리스 확인·서명 검증·설치)
+│   └── AppUpdater.kt            # 업데이트 확인 (GitHub 릴리스 조회)
 └── ui/                          # Jetpack Compose · Material 3 Expressive
     ├── App.kt                   # 하단 pill 네비 + 4탭 페이저 (홈·번호·내역·설정)
     ├── SplashScreen.kt          # 스플래시 (자동 로그인)
@@ -109,7 +109,6 @@ app/src/main/kotlin/com/umicorp/autolotto720/
 
 - 계정 정보는 **EncryptedSharedPreferences**(Android Keystore)로 암호화 저장
 - 로그인 비밀번호는 동행복권 서버의 **RSA 공개키로 암호화** 후 전송, 구매 요청은 세션 키 기반 **AES 암호화** 계약 사용
-- 인앱 업데이트는 다운로드한 APK의 **패키지명·서명 인증서를 설치본과 대조**한 뒤에만 설치
 - 디버그 로그는 릴리즈 빌드에서 비활성화
 - 모든 API 통신은 HTTPS
 
