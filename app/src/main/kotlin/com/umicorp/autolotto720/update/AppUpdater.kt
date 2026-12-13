@@ -10,6 +10,13 @@ import org.json.JSONObject
 /** GitHub 릴리스에서 감지한 새 버전 정보. */
 data class UpdateInfo(val versionName: String, val downloadUrl: String, val notes: String)
 
+/**
+ * GitHub Releases API의 latest를 읽어 현재 versionName과 semver 비교 → 새 버전이면 APK 에셋 주소를 알린다.
+ * 다운로드·설치는 브라우저가 맡는다.
+ *
+ * 릴리스 규칙: [RELEASES_API] 저장소에 태그 `v<versionName>`(예: v1.2.0)로 릴리스를 만들고
+ * 빌드한 `*.apk`를 에셋으로 첨부해야 감지된다.
+ */
 object AppUpdater {
 
     // 비인증 조회라 공개 저장소여야 한다(비공개 저장소의 releases/latest는 404).

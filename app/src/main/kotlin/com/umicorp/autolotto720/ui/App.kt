@@ -204,6 +204,7 @@ fun AppShell(pendingTab: MutableStateFlow<String?>? = null) {
     updateInfo?.let { UpdateDialog(it) }
 }
 
+/** 새 버전 안내 다이얼로그(사이드로드). "업데이트" → 브라우저가 APK를 받아 설치를 넘긴다. */
 @Composable
 private fun UpdateDialog(info: UpdateInfo) {
     val context = LocalContext.current
