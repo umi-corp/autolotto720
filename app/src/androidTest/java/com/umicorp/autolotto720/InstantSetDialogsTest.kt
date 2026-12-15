@@ -189,7 +189,7 @@ class InstantSetDialogsTest {
         showResult(PurchaseResult720(ROUND, set(A) + set(B, listOf(1, 2, 4)), 8_000, requestedSets = 2, stop = SetStop.InSetPartial(2)))
 
         assertShown(str(R.string.instantUnknownTitle))
-        assertShown(str(R.string.setPartialSummary, ROUND, 2, 1, 8))
+        assertShown(str(R.string.setPartialSummary, ROUND, 2, 2, 8))
         assertShown(str(R.string.setGroupsSome, "1·2·4"))
         assertError(str(R.string.setPartialInSet, 2, 3, 2))
         assertAbsent(str(R.string.setBuyMoreHint))

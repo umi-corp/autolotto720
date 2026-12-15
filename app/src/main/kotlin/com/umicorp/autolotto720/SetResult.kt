@@ -80,7 +80,8 @@ fun setResultView(result: PurchaseResult720): SetResultView {
             listOf(SetResultLine.InSetPartial(stop.set, confirmed, TICKETS_PER_SET - confirmed)) + notPurchased
         }
     }
-    val head = listOf(SetResultLine.PartialSummary(result.round, result.requestedSets, full, result.tickets.size)) + ticketLines
+    val bought = full + if (stop is SetStop.InSetPartial) 1 else 0
+    val head = listOf(SetResultLine.PartialSummary(result.round, result.requestedSets, bought, result.tickets.size)) + ticketLines
     return SetResultView(if (inDoubt) SetResultTitle.CHECK_NEEDED else SetResultTitle.PARTIAL, head + tail)
 }
 

@@ -112,7 +112,7 @@ class SetResultViewTest {
         )
     }
 
-    @Test fun `partial set 2 lists only its confirmed groups and needs checking`() {
+    @Test fun `partial set 2 counts as bought, lists only its confirmed groups and needs checking`() {
         val result = PurchaseResult720(
             round, set("482913") + set("105377", listOf(1, 2, 4)), 8_000, requestedSets = 3, stop = SetStop.InSetPartial(2),
         )
@@ -121,11 +121,27 @@ class SetResultViewTest {
             SetResultView(
                 SetResultTitle.CHECK_NEEDED,
                 listOf(
-                    PartialSummary(round, requested = 3, bought = 1, tickets = 8),
+                    PartialSummary(round, requested = 3, bought = 2, tickets = 8),
                     full(1, "482913"),
                     Tickets(set = 2, groups = listOf(1, 2, 4), number = "105377"),
                     InSetPartial(set = 2, confirmed = 3, unknown = 2),
                     NotPurchased(sets = 1),
+                ),
+            ),
+            setResultView(result),
+        )
+    }
+
+    @Test fun `the only set partially bought counts as one of one set with its confirmed tickets`() {
+        val result = PurchaseResult720(round, set("482913", listOf(1, 2, 4)), 3_000, requestedSets = 1, stop = SetStop.InSetPartial(1))
+
+        assertEquals(
+            SetResultView(
+                SetResultTitle.CHECK_NEEDED,
+                listOf(
+                    PartialSummary(round, requested = 1, bought = 1, tickets = 3),
+                    Tickets(set = 1, groups = listOf(1, 2, 4), number = "482913"),
+                    InSetPartial(set = 1, confirmed = 3, unknown = 2),
                 ),
             ),
             setResultView(result),
