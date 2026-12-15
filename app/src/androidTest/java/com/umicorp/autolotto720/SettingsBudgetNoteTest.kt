@@ -36,6 +36,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import com.umicorp.autolotto720.data.FallbackPolicy
@@ -76,9 +77,9 @@ class SettingsBudgetNoteTest {
         app.setWeeklyBudget(round)
     }
 
-    private fun arrange(setMode: Boolean, setCount: Int = 1, slots: List<Slot720> = List(5) { Slot720.Unset }, daily: Int, round: Int) =
+    private fun arrange(setMode: Boolean, setCount: Int = 1, daily: Int, round: Int) =
         runBlocking {
-            assertTrue(app.saveNumberConfig(slots, FallbackPolicy.REASSIGN_ALL, setMode, setCount))
+            assertTrue(app.saveNumberConfig(List(5) { Slot720.Unset }, FallbackPolicy.REASSIGN_ALL, setMode, setCount))
             app.setDailyBudget(daily)
             app.setWeeklyBudget(round)
         }
@@ -155,7 +156,7 @@ class SettingsBudgetNoteTest {
             .performClick()
         assertEquals(1, opened)
 
-        runBlocking { assertTrue(app.saveNumberConfig(List(5) { Slot720.Unset }, FallbackPolicy.REASSIGN_ALL, true, 2)) }
+        arrange(setMode = true, setCount = 2, daily = 5_000, round = 5_000)
         screen.waitUntil(5_000) { exists(hasText(str(R.string.budgetCurrentOverLimit, "10,000"))) }
         screen.onNode(button).performScrollTo().performClick()
         assertEquals(2, opened)
@@ -170,18 +171,18 @@ class SettingsBudgetNoteTest {
     }
 
     @Test fun autoRowSummarizesSetsInSetModeAndGamesInSlotMode() {
-        var row by mutableStateOf(NumberConfig720.empty().copy(setMode = true, setCount = 3) to 5)
-        screen.setContent { AutoGamesRow(config = row.first, autoGames = row.second, onClick = {}) }
+        var config by mutableStateOf(NumberConfig720.empty().copy(setMode = true, setCount = 3))
+        screen.setContent { AutoGamesRow(config = config, onClick = {}) }
 
         screen.onNodeWithText(str(R.string.setsConfigured, 3)).assertIsDisplayed()
         screen.onNodeWithText(str(R.string.hintChangeInNumberTab)).assertIsDisplayed()
         screen.onNode(hasText(str(R.string.gamesConfigured, 5))).assertDoesNotExist()
 
-        row = NumberConfig720.empty().copy(slots = List(4) { Slot720.FullAuto } + Slot720.Unset) to 4
+        config = NumberConfig720.empty().copy(slots = List(4) { Slot720.FullAuto } + Slot720.Unset)
         screen.onNodeWithText(str(R.string.gamesConfigured, 4)).assertIsDisplayed()
         screen.onNodeWithText(str(R.string.hintChangeInNumberTab)).assertIsDisplayed()
 
-        row = NumberConfig720.empty() to 0
+        config = NumberConfig720.empty()
         screen.onNodeWithText(str(R.string.gamesConfigured, 0)).assertIsDisplayed()
         screen.onNodeWithText(str(R.string.hintSetupGamesInNumberTab)).assertIsDisplayed()
     }
@@ -212,7 +213,7 @@ class SettingsBudgetNoteTest {
             (0 to false) to ko.getString(R.string.budgetCurrentSettingEmpty),
             (10_000 to true) to ko.getString(R.string.budgetCurrentOverLimit, "10,000"),
         )
-        val arrangements = mutableMapOf<String, Boolean>()
+        val inline = mutableMapOf<Triple<Dp, Float, String>, Boolean>()
         for (w in listOf(400.dp, 320.dp)) for (scale in listOf(1f, 1.3f, 2f)) for ((s, sentence) in sentences) {
             width = w
             fontScale = scale
@@ -220,11 +221,11 @@ class SettingsBudgetNoteTest {
             screen.waitForIdle()
             val at = "$sentence @ $w × $scale"
             assertTextFits(at)
-            arrangements[at] = assertButtonBesideOrBelow(sentence, ko.getString(R.string.cdGoToNumbersTab), at)
+            inline[Triple(w, scale, sentence)] = assertButtonBesideOrBelow(sentence, ko.getString(R.string.cdGoToNumbersTab), at)
         }
         val s28 = ko.getString(R.string.budgetCurrentSetting, "5,000")
-        assertEquals("S28 and the button share a line at 1.0 on a wide card", true, arrangements["$s28 @ ${400.dp} × 1.0"])
-        assertEquals("the button drops below S28 at 1.3 on a narrow card", false, arrangements["$s28 @ ${320.dp} × 1.3"])
+        assertEquals("S28 and the button share a line at 1.0 on a wide card", true, inline[Triple(400.dp, 1f, s28)])
+        assertEquals("the button drops below S28 at 1.3 on a narrow card", false, inline[Triple(320.dp, 1.3f, s28)])
     }
 
     /** @return true = 버튼이 문장과 같은 줄. 같은 줄이면 문장은 한 줄이고 버튼과 겹치지 않으며, 아래 줄이면 버튼은 문장 아래다. 버튼은 늘 오른쪽 끝이다. */

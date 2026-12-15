@@ -175,7 +175,6 @@ fun SettingsScreen(
     val balance by vm.balance.collectAsState()
     val loggedInUserId by vm.loggedInUserId.collectAsState()
     val autoEnabled by vm.autoEnabled.collectAsState()
-    val autoGames by vm.autoGames.collectAsState()
     val day by vm.autoPurchaseDay.collectAsState()
     val hour by vm.autoPurchaseHour.collectAsState()
     val minute by vm.autoPurchaseMinute.collectAsState()
@@ -234,7 +233,8 @@ fun SettingsScreen(
     var budgetSectionTop by remember { mutableIntStateOf(0) }
     val pulseAlpha = remember { Animatable(0f) }
     val shownNow by rememberUpdatedState(visible)
-    val budgetWarning = limitWarning(attemptAmount(numberConfig), dailyBudget, weeklyBudget)
+    val numbersTotal = attemptAmount(numberConfig)
+    val budgetWarning = limitWarning(numbersTotal, dailyBudget, weeklyBudget)
     LaunchedEffect(budgetFocusRequest) {
         if (budgetFocusRequest == 0) return@LaunchedEffect
         snapshotFlow { shownNow }.first { it }
@@ -355,7 +355,7 @@ fun SettingsScreen(
                 NotificationOffWarning(autoEnabled, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 if (autoEnabled) {
                     HorizontalDivider()
-                    AutoGamesRow(config = numberConfig, autoGames = autoGames, onClick = onNavigateToNumbers)
+                    AutoGamesRow(config = numberConfig, onClick = onNavigateToNumbers)
                     HorizontalDivider()
                     // 구매 요일(원본 DropdownButton<int>). day: 1=월 .. 7=일.
                     val dayNames = localizedDayNames()
@@ -441,7 +441,7 @@ fun SettingsScreen(
                     trailingContent = { LimitAmount(weeklyBudget, short = budgetWarning?.round == true, warningTag = TAG_ROUND_LIMIT_WARNING) },
                 )
                 HorizontalDivider()
-                BudgetLimitNote(total = attemptAmount(numberConfig), overLimit = budgetWarning != null, onNavigateToNumbers = onNavigateToNumbers)
+                BudgetLimitNote(total = numbersTotal, overLimit = budgetWarning != null, onNavigateToNumbers = onNavigateToNumbers)
             }
             Spacer(Modifier.height(24.dp))
 
@@ -656,7 +656,7 @@ fun SettingsScreen(
         BudgetDialog(
             title = stringResource(R.string.budgetDailyLabel),
             initial = dailyBudget,
-            numbersTotal = attemptAmount(numberConfig),
+            numbersTotal = numbersTotal,
             onDismiss = { showDailyBudget = false },
             onConfirm = { v -> vm.setDailyBudget(v); showDailyBudget = false },
         )
@@ -665,7 +665,7 @@ fun SettingsScreen(
         BudgetDialog(
             title = stringResource(R.string.budgetWeeklyLabel),
             initial = weeklyBudget,
-            numbersTotal = attemptAmount(numberConfig),
+            numbersTotal = numbersTotal,
             onDismiss = { showWeeklyBudget = false },
             onConfirm = { v -> vm.setWeeklyBudget(v); showWeeklyBudget = false },
         )
@@ -687,7 +687,7 @@ private fun SettingsSection(title: String, content: @Composable () -> Unit) {
 
 /** 자동 구매 행의 번호 탭 설정 요약 — 세트 모드는 세트 수, 슬롯 모드는 게임 수. */
 @Composable
-internal fun AutoGamesRow(config: NumberConfig720, autoGames: Int, onClick: () -> Unit) {
+internal fun AutoGamesRow(config: NumberConfig720, onClick: () -> Unit) {
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
         colors = transparentListColors(),
@@ -695,13 +695,13 @@ internal fun AutoGamesRow(config: NumberConfig720, autoGames: Int, onClick: () -
         headlineContent = {
             Text(
                 if (config.setMode) stringResource(R.string.setsConfigured, config.setCount)
-                else stringResource(R.string.gamesConfigured, autoGames),
+                else stringResource(R.string.gamesConfigured, config.gameCount),
                 fontWeight = FontWeight.Bold,
             )
         },
         supportingContent = {
             Text(
-                if (autoGames > 0) stringResource(R.string.hintChangeInNumberTab)
+                if (config.gameCount > 0) stringResource(R.string.hintChangeInNumberTab)
                 else stringResource(R.string.hintSetupGamesInNumberTab),
             )
         },

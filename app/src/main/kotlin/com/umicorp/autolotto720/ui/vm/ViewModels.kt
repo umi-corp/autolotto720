@@ -491,7 +491,6 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     val isLoggedIn = container.isLoggedIn
     val balance = container.balance
     val autoEnabled = container.autoEnabled
-    val autoGames = container.autoGames
     val autoPurchaseDay = container.autoPurchaseDay
     val autoPurchaseHour = container.autoPurchaseHour
     val autoPurchaseMinute = container.autoPurchaseMinute
