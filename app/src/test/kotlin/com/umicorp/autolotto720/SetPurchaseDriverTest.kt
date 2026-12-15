@@ -383,6 +383,73 @@ class SetPurchaseDriverTest {
         assertEquals(0, ledgerInRound())
     }
 
+    // ---------- 기록 실패 ----------
+
+    @Test fun `record failure on a paid set stops with record-failed and keeps PENDING as the backup guard`() = runBlocking {
+        site.connProReply[1] = { n -> commitOk = false; enc(setResponse(n, rows = 5)) }
+
+        val r = buy(2)
+
+        assertEquals(5, r.tickets.size)
+        assertEquals(SetStop.RecordFailed, r.stop)
+        assertTrue(r.recordFailed)
+        assertEquals(1, site.autoNo)
+        assertEquals(0, store.getLastPurchasedRound())
+        assertEquals(SpendEntry(round, DAY, 5000), parsePending(store.getPendingPurchase()))
+    }
+
+    @Test fun `PENDING write failure before set 2 stops without sending`() = runBlocking {
+        val r = buy(2, onSetStart = { set, _ -> if (set == 2) commitOk = false })
+
+        assertEquals(5, r.tickets.size)
+        assertEquals(SetStop.PendingWriteFailed, r.stop)
+        assertEquals(1, site.autoNo)
+        assertEquals(5000, ledgerInRound())
+        assertNull(store.getPendingPurchase())
+    }
+
+    @Test fun `set 2 unknown with a failed record commit is flagged`() = runBlocking {
+        site.connProReply[2] = { commitOk = false; html() }
+
+        val r = buy(2)
+
+        assertTrue(r.stop is SetStop.Unknown)
+        assertTrue(r.recordFailed)
+        assertEquals(5000, ledgerInRound())
+        assertFalse(parsePendingLedgerOk(store.getPendingPurchase()))
+    }
+
+    // ---------- 진행 기록(예약 구매, 세트 수 2 이상) ----------
+
+    @Test fun `progress is written with each confirmed set`() = runBlocking {
+        val seen = mutableListOf<SetProgress?>()
+        site.onRequest = { path, _ -> if (path == "/makeAutoNo.do") seen += parseSetProgress(store.getSetProgress()) }
+
+        buy(3, writeProgress = true)
+
+        assertEquals(
+            listOf(null, SetProgress(round, OWNER, 3, 1, NUMBERS.take(1)), SetProgress(round, OWNER, 3, 2, NUMBERS.take(2))),
+            seen,
+        )
+        assertEquals(SetProgress(round, OWNER, 3, 3, NUMBERS.take(3)), parseSetProgress(store.getSetProgress()))
+    }
+
+    @Test fun `progress counts confirmed sets only - an unknown set 2 leaves it at one`() = runBlocking {
+        site.connProReply[2] = { html() }
+
+        buy(3, writeProgress = true)
+
+        assertEquals(SetProgress(round, OWNER, 3, 1, NUMBERS.take(1)), parseSetProgress(store.getSetProgress()))
+    }
+
+    @Test fun `no progress for a single set or when not asked`() = runBlocking {
+        buy(1, writeProgress = true)
+        assertNull(store.getSetProgress())
+        disk.clear()
+        buy(2, writeProgress = false)
+        assertNull(store.getSetProgress())
+    }
+
     // ---------- 테스트 서버 ----------
 
     /** 세트 k = 지금까지 받은 makeAutoNo 수. 세트마다 다른 번호를 배정하고 connPro는 그 번호로 답한다. */

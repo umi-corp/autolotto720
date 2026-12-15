@@ -38,11 +38,15 @@ suspend fun buySets(
 ): PurchaseResult720 {
     require(count in 1..NumberConfig720.MAX_SET_COUNT) { "세트 수는 1~${NumberConfig720.MAX_SET_COUNT}여야 합니다: $count" }
     val paid = mutableListOf<Ticket720>()
+    val confirmed = mutableListOf<String>()
     var amount = 0
     fun result(stop: SetStop?, recordFailed: Boolean = false, partial: PartialFailure? = null) =
         PurchaseResult720(round, paid.toList(), amount, partial, requestedSets = count, stop = stop, recordFailed = recordFailed)
+    fun progress(): String? =
+        if (writeProgress && count >= 2 && confirmed.isNotEmpty()) SetProgress(round, owner, count, confirmed.size, confirmed.toList()).toJson()
+        else null
     fun record(pending: String?): Boolean =
-        runCatching { store.recordSet(round, owner, epochDay, SET_PRICE, pending, progress = null) }.getOrDefault(false)
+        runCatching { store.recordSet(round, owner, epochDay, SET_PRICE, pending, progress()) }.getOrDefault(false)
     val pendingInLedger = pendingJson(round, epochDay, SET_PRICE, ledgerOk = true, owner = owner)
 
     for (set in 1..count) {
@@ -62,7 +66,8 @@ suspend fun buySets(
         }
         onSetStart(set, count)
         if (!runCatching { store.setPendingPurchase(pendingJson(round, epochDay, SET_PRICE, owner = owner)) }.getOrDefault(false)) {
-            throw PendingWriteFailedException()
+            if (set == 1) throw PendingWriteFailedException()
+            return result(SetStop.PendingWriteFailed)
         }
         val r = try {
             purchase(NumberConfig720.empty().copy(setMode = true), round)
@@ -86,10 +91,11 @@ suspend fun buySets(
         }
         paid += r.tickets
         amount += r.amount
-        if (r.tickets.size < 5 || r.partialFailure != null) {
+        if (r.tickets.size != 5 || r.partialFailure != null) {
             return result(SetStop.InSetPartial(set), recordFailed = !record(pendingInLedger), partial = r.partialFailure)
         }
-        record(null)
+        confirmed += r.tickets.first().number
+        if (!record(pending = null)) return result(SetStop.RecordFailed, recordFailed = true)
     }
     return result(null)
 }
