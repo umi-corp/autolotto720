@@ -77,7 +77,7 @@ data class NumberConfig720(
     }.toString()
 
     companion object {
-        /** 현재 스키마 버전. setMode(세트) 데이터만 v2. 미지(미래) 버전은 휴리스틱 파싱 금지 → 안전 기본값으로. */
+        /** 현재 스키마 버전. 세트 모드이거나 세트 수가 1이 아닌 데이터만 v2. 미지(미래) 버전은 휴리스틱 파싱 금지 → 안전 기본값으로. */
         const val CURRENT_SCHEMA = 2
         const val MAX_SET_COUNT = 5
         private const val MIN_SCHEMA = 1
@@ -110,8 +110,8 @@ data class NumberConfig720(
                     slots[i] = arr.optJSONObject(i)?.let { slotFromJson(it) } ?: Slot720.Unset
                 }
             }
-            // schemaVersion 필드는 CURRENT로 정규화(원래 계약) — 디스크 v1/v2 구분은 setMode가 담당,
-            // 저장 시 toJson이 setMode로 스키마를 재도출하므로 인메모리 값은 왕복 불변식만 지키면 된다.
+            // schemaVersion 필드는 CURRENT로 정규화(원래 계약) — 디스크 v1/v2 구분은 setMode·setCount가 담당,
+            // 저장 시 toJson이 둘로 스키마를 재도출하므로 인메모리 값은 왕복 불변식만 지키면 된다.
             return NumberConfig720(slots, fallback, CURRENT_SCHEMA, revision, setMode, setCount)
         }
 

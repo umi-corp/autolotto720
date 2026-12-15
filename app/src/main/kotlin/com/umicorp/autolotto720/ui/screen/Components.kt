@@ -358,6 +358,10 @@ fun StatusPill(
 @Composable
 fun warningInk(): Color = if (isSystemInDarkTheme()) LgWarnInkDark else LgWarnInk
 
+/** 경고 바탕색(경고 카드·강조 배경). */
+@Composable
+fun warningContainer(): Color = if (isSystemInDarkTheme()) LgWarnContainerDark else LgWarnContainer
+
 /** 화면에 돌아올 때마다(시스템 설정·다른 프로세스가 바꾼 값) [read]를 다시 읽는다. */
 @Composable
 fun <T> rememberOnResume(read: () -> T): T {
@@ -402,14 +406,12 @@ fun WarningCard(
     actionLabel: String? = null,
     onAction: () -> Unit = {},
 ) {
-    val dark = isSystemInDarkTheme()
-    val container = if (dark) LgWarnContainerDark else LgWarnContainer
-    val content = if (dark) LgOnWarnContainerDark else LgOnWarnContainer
+    val content = if (isSystemInDarkTheme()) LgOnWarnContainerDark else LgOnWarnContainer
     Column(
         modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.large)
-            .background(container)
+            .background(warningContainer())
             .padding(start = 16.dp, top = 14.dp, end = 12.dp, bottom = if (actionLabel == null) 14.dp else 4.dp),
     ) {
         Row(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {

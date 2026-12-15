@@ -117,7 +117,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.umicorp.autolotto720.PurchaseFailure
 import com.umicorp.autolotto720.R
-import com.umicorp.autolotto720.SET_PRICE
 import com.umicorp.autolotto720.attemptAmount
 import com.umicorp.autolotto720.classifyPurchaseFailure
 import com.umicorp.autolotto720.data.FallbackPolicy
@@ -261,9 +260,8 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier, onOpenBudgetSettings: () 
 
     val confirmPop = remember { Animatable(1f) }
 
-    fun editorConfig() = vm.config.value.let {
-        it.copy(slots = committed.toList(), fallback = fallback, setMode = setMode, setCount = if (setMode) setCount else it.setCount)
-    }
+    fun editorConfig() =
+        vm.config.value.copy(slots = committed.toList(), fallback = fallback, setMode = setMode, setCount = setCount)
 
     suspend fun save(target: NumberConfig720): Boolean {
         saving = true
@@ -428,6 +426,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier, onOpenBudgetSettings: () 
                             if (setMode) {
                                 // 모든조 세트 해제 → 슬롯별. 세트엔 편집 상태가 없어 해제만 알리고 저장 버튼 초기화.
                                 setMode = false
+                                setCount = vm.config.value.setCount
                                 saved = false
                                 scope.launch { snackbar.showSnackbar(context.getString(R.string.modeSwitchToSlot)) }
                             }
@@ -442,7 +441,6 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier, onOpenBudgetSettings: () 
                             if (!setMode) {
                                 // 슬롯별 → 모든조 세트. 세트는 슬롯을 쓰지 않으므로 슬롯 게임을 초기화하고 알림 + 저장 버튼 초기화.
                                 setMode = true
-                                setCount = vm.config.value.setCount
                                 for (i in 0..4) committed[i] = Slot720.Unset
                                 syncDraftToSlot(currentSlot)
                                 saved = false
@@ -455,6 +453,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier, onOpenBudgetSettings: () 
                 }
                 Spacer(Modifier.height(16.dp))
 
+                val onScreenTotal = attemptAmount(editorConfig())
                 if (!setMode) {
                 SlotTabs(
                     committed = committed,
@@ -583,6 +582,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier, onOpenBudgetSettings: () 
                 } else {
                     SetCountCard(
                         setCount = setCount,
+                        total = onScreenTotal,
                         enabled = !locked,
                         onSetCountChange = { if (it != setCount) { setCount = it; saved = false } },
                     )
@@ -590,7 +590,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier, onOpenBudgetSettings: () 
                 }
 
                 LimitWarningCard(
-                    total = attemptAmount(editorConfig()),
+                    total = onScreenTotal,
                     dailyLimit = dailyLimit,
                     roundLimit = roundLimit,
                     onOpenBudgetSettings = onOpenBudgetSettings,
@@ -865,9 +865,9 @@ private fun androidx.compose.foundation.layout.RowScope.GroupChip(
     }
 }
 
-/** 모든조 세트 카드 — 세트 수 칩 1~5와 회차당 합계(세트 수 × 5매 · 5,000원). */
+/** 모든조 세트 카드 — 세트 수 칩 1~5와 회차당 합계(세트 수 × 5매 · [total]). */
 @Composable
-internal fun SetCountCard(setCount: Int, enabled: Boolean, onSetCountChange: (Int) -> Unit, modifier: Modifier = Modifier) {
+internal fun SetCountCard(setCount: Int, total: Int, enabled: Boolean, onSetCountChange: (Int) -> Unit, modifier: Modifier = Modifier) {
     val countLabel = stringResource(R.string.setCountLabel)
     SectionCard(modifier = modifier) {
         Text(stringResource(R.string.setModeLabel), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -907,7 +907,7 @@ internal fun SetCountCard(setCount: Int, enabled: Boolean, onSetCountChange: (In
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                stringResource(R.string.setTotalValue, setCount * 5, formatNumber(setCount * SET_PRICE)),
+                stringResource(R.string.setTotalValue, setCount * 5, formatNumber(total)),
                 modifier = Modifier.alignByBaseline(),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.ExtraBold,

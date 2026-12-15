@@ -46,6 +46,7 @@ import com.umicorp.autolotto720.ui.screen.PurchaseSetupScreen
 import com.umicorp.autolotto720.ui.screen.SetCountCard
 import com.umicorp.autolotto720.ui.screen.SettingsScreen
 import com.umicorp.autolotto720.ui.theme.AutoLotto720Theme
+import com.umicorp.autolotto720.ui.util.formatNumber
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -82,7 +83,7 @@ class NumbersSetCardTest {
         }
 
     private fun str(id: Int, vararg args: Any) = activity.getString(id, *args)
-    private fun totalText(sets: Int) = str(R.string.setTotalValue, sets * 5, "%,d".format(sets * 5000))
+    private fun totalText(sets: Int) = str(R.string.setTotalValue, sets * 5, formatNumber(sets * SET_PRICE))
     private fun chip(n: Int) = isSelectable() and hasText("$n") and
         hasAnyAncestor(hasContentDescription(activity.getString(R.string.setCountLabel)))
 
@@ -177,7 +178,7 @@ class NumbersSetCardTest {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                 AutoLotto720Theme {
                     Column(Modifier.width(320.dp)) {
-                        SetCountCard(setCount = 5, enabled = true, onSetCountChange = {}, modifier = Modifier.testTag("setCard"))
+                        SetCountCard(setCount = 5, total = 25_000, enabled = true, onSetCountChange = {}, modifier = Modifier.testTag("setCard"))
                         LimitWarningCard(
                             total = 25_000, dailyLimit = 5_000, roundLimit = 5_000, onOpenBudgetSettings = {},
                             modifier = Modifier.testTag("warningCard"),

@@ -19,7 +19,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -100,7 +99,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -129,8 +128,6 @@ import com.umicorp.autolotto720.ui.theme.LgGreen
 import com.umicorp.autolotto720.ui.theme.LgInk
 import com.umicorp.autolotto720.ui.theme.LgTeal
 import com.umicorp.autolotto720.ui.theme.LgTealInk
-import com.umicorp.autolotto720.ui.theme.LgWarnContainer
-import com.umicorp.autolotto720.ui.theme.LgWarnContainerDark
 import com.umicorp.autolotto720.ui.theme.MotionSpecs
 import com.umicorp.autolotto720.ui.util.canAskNotificationPermission
 import com.umicorp.autolotto720.ui.util.formatNumber
@@ -231,18 +228,18 @@ fun SettingsScreen(
 
     val scrollState = rememberScrollState()
     var budgetSectionTop by remember { mutableIntStateOf(0) }
-    val budgetPulse = remember { Animatable(0f) }
+    val pulseAlpha = remember { Animatable(0f) }
     val shownNow by rememberUpdatedState(visible)
     val budgetWarning = limitWarning(attemptAmount(numberConfig), dailyBudget, weeklyBudget)
     LaunchedEffect(budgetFocusRequest) {
         if (budgetFocusRequest == 0) return@LaunchedEffect
         snapshotFlow { shownNow }.first { it }
         scrollState.animateScrollTo(budgetSectionTop)
-        budgetPulse.animateTo(1f, tween(300))
-        budgetPulse.animateTo(0f, tween(700))
+        pulseAlpha.animateTo(1f, tween(300))
+        pulseAlpha.animateTo(0f, tween(700))
     }
-    val pulseColor = if (isSystemInDarkTheme()) LgWarnContainerDark else LgWarnContainer
-    fun Modifier.budgetPulse(on: Boolean) = if (!on) this else drawBehind { drawRect(pulseColor.copy(alpha = budgetPulse.value)) }
+    val pulseColor = warningContainer()
+    fun Modifier.budgetPulse(on: Boolean) = if (!on) this else drawBehind { drawRect(pulseColor.copy(alpha = pulseAlpha.value)) }
 
     Scaffold(
         modifier = modifier.creamPageBackground(),
@@ -434,7 +431,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(24.dp))
 
             // ===== 예산 한도 (즉시·예약 구매 공통 지출 가드) =====
-            Spacer(Modifier.onGloballyPositioned { budgetSectionTop = it.positionInParent().y.roundToInt() })
+            Spacer(Modifier.onPlaced { budgetSectionTop = it.positionInParent().y.roundToInt() })
             SettingsSection(stringResource(R.string.sectionBudget)) {
                 ListItem(
                     modifier = Modifier.budgetPulse(budgetWarning?.daily == true).clickable { showDailyBudget = true },
