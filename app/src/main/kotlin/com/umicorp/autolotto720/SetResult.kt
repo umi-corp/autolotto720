@@ -87,8 +87,6 @@ fun interruptedSetResult(progressRaw: String?, pendingRaw: String?, round: Int, 
     return PurchaseResult720(round, tickets, p.done * SET_PRICE, requestedSets = p.sets, stop = stop)
 }
 
-private const val TICKETS_PER_SET = 5
-
 /** 본문 한 줄 → 문구. [context]는 앱 언어로 맞춘 컨텍스트. */
 fun setResultLineText(context: Context, line: SetResultLine): String = when (line) {
     is SetResultLine.Summary -> context.getString(R.string.setPurchaseSummary, line.round, line.sets, line.tickets)

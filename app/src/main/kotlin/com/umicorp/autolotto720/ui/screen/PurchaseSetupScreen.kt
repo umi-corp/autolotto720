@@ -119,6 +119,7 @@ import com.umicorp.autolotto720.PurchaseFailure
 import com.umicorp.autolotto720.R
 import com.umicorp.autolotto720.SetResultLine
 import com.umicorp.autolotto720.SetResultTitle
+import com.umicorp.autolotto720.TICKETS_PER_SET
 import com.umicorp.autolotto720.attemptAmount
 import com.umicorp.autolotto720.classifyPurchaseFailure
 import com.umicorp.autolotto720.data.FallbackPolicy
@@ -921,7 +922,7 @@ internal fun SetCountCard(setCount: Int, total: Int, enabled: Boolean, onSetCoun
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                stringResource(R.string.setTotalValue, setCount * 5, formatNumber(total)),
+                stringResource(R.string.setTotalValue, setCount * TICKETS_PER_SET, formatNumber(total)),
                 modifier = Modifier.alignByBaseline(),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.ExtraBold,
@@ -1371,7 +1372,7 @@ internal fun InstantPurchaseDialogs(
                 if (state.config.setMode) {
                     // 세트 확정도 슬롯 모드처럼 회차를 표시 — "expectedRound=사용자가 본 회차" 계약 유지.
                     val sets = state.config.setCount
-                    val body = stringResource(R.string.instantConfirmSetBody, state.round, sets, sets * 5, formatNumber(attemptAmount(state.config)))
+                    val body = stringResource(R.string.instantConfirmSetBody, state.round, sets, sets * TICKETS_PER_SET, formatNumber(attemptAmount(state.config)))
                     Text(boldPart(body, body.lines().getOrElse(1) { "" }))
                 } else {
                     Text(

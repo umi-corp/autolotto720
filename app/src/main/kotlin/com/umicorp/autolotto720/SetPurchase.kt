@@ -3,6 +3,7 @@ package com.umicorp.autolotto720
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.SecureStore
 import com.umicorp.autolotto720.data.Ticket720
+import com.umicorp.autolotto720.data.UNIT_PRICE
 import com.umicorp.autolotto720.dhlottery.PartialFailure
 import com.umicorp.autolotto720.dhlottery.PurchaseResult720
 import com.umicorp.autolotto720.dhlottery.Round720
@@ -15,8 +16,9 @@ import java.time.Clock
 import java.time.ZonedDateTime
 import kotlin.coroutines.cancellation.CancellationException
 
-/** 모든조 세트 1개(5개 조 × 1,000원). */
-const val SET_PRICE = 5000
+const val TICKETS_PER_SET = 5
+
+const val SET_PRICE = TICKETS_PER_SET * UNIT_PRICE.toInt()
 
 /** 세트 1의 PENDING 선기록 실패 — 아무것도 보내지 않았다. 호출부는 재시도 가능한 결제 준비 실패로 다룬다. */
 class PendingWriteFailedException : Exception("결제 준비에 실패했습니다. 다시 시도해주세요.")
@@ -108,7 +110,7 @@ suspend fun buySets(
         }
         paid += r.tickets
         amount += r.amount
-        if (r.tickets.size != 5 || r.partialFailure != null) {
+        if (r.tickets.size != TICKETS_PER_SET || r.partialFailure != null) {
             return result(SetStop.InSetPartial(set), recordFailed = !record(pendingInLedger), partial = r.partialFailure)
         }
         confirmed += r.tickets.first().number
