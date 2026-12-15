@@ -11,6 +11,11 @@ class BudgetWiringTest {
         assertEquals(5000, attemptAmount(NumberConfig720.empty().copy(setMode = true)))
         assertEquals(0, attemptAmount(NumberConfig720.empty()))
     }
+    @Test fun `attemptAmount is set count x 5000 in set mode, extra set stays 5000`() {
+        assertEquals(15000, attemptAmount(NumberConfig720.empty().copy(setMode = true, setCount = 3)))
+        assertEquals(25000, attemptAmount(NumberConfig720.empty().copy(setMode = true, setCount = 5)))
+        assertEquals(5000, extraAttemptAmount(extraSet = true, autoGames = 5))
+    }
     @Test fun `parsePending round-trips round epochDay amount`() {
         val json = """{"round":325,"epochDay":100,"amount":5000}"""
         assertEquals(SpendEntry(325, 100, 5000), parsePending(json))

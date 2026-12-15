@@ -801,15 +801,11 @@ class AppContainer(context: Context) {
         slots: List<Slot720>,
         fallback: FallbackPolicy,
         setMode: Boolean = _numberConfig.value.setMode,
+        setCount: Int? = null,
     ): Boolean = configMutex.withLock {
         withContext(Dispatchers.IO) {
-            val next = NumberConfig720(
-                slots = slots,
-                fallback = fallback,
-                schemaVersion = NumberConfig720.CURRENT_SCHEMA,
-                revision = _numberConfig.value.revision + 1,   // 락 안에서 읽어 RMW 직렬화
-                setMode = setMode,   // 세트 토글이 저장에서 유실되지 않게 명시 반영(schema 2 파생은 toJson이 담당)
-            )
+            // 락 안에서 읽어 RMW 직렬화 — setCount=null은 락 안의 저장값을 유지한다(기본 인자는 호출 시점에 평가된다).
+            val next = nextSavedConfig(_numberConfig.value, slots, fallback, setMode, setCount)
             val ok = store.setNumberConfig(next.toJson())
             if (ok) {
                 _numberConfig.value = next   // commit 성공 후에만 반영(낙관 갱신 금지)
@@ -1061,9 +1057,9 @@ fun purchaseGate(extra: Boolean, recordedRound: Int, currentRound: Int, expected
 private const val BUDGET_MIN = 1000
 private const val BUDGET_MAX = 150000
 
-/** 설정 기준 시도 금액(원) — 세트 5,000, 슬롯 모드 게임수×1,000. */
+/** 설정 기준 시도 금액(원) — 세트 수×5,000, 슬롯 모드 게임수×1,000. */
 fun attemptAmount(config: NumberConfig720): Int =
-    if (config.setMode) 5000 else config.gameCount * 1000
+    if (config.setMode) config.setCount * SET_PRICE else config.gameCount * 1000
 
 /** 추가 구매 시도 금액(원) — 모든조 세트 5,000, 완전자동 게임수×1,000. */
 fun extraAttemptAmount(extraSet: Boolean, autoGames: Int): Int =
@@ -1175,3 +1171,7 @@ fun isRoundCoveredByHistory(round: Int, expectedAmount: Int, tickets: List<Ticke
 
 /** 예산 한도 초과로 결제에 진입하지 못한 경우 — 재시도 유도 금지. daily/weekly 값만 담고 표시는 UI가 리소스로 매핑. */
 class BudgetExceededException(val daily: Int, val weekly: Int) : Exception("budget exceeded")
+
+/** 저장할 다음 설정(순수). revision은 단조 증가하고, [setCount]가 null이면 [current]의 세트 수를 유지한다. */
+fun nextSavedConfig(current: NumberConfig720, slots: List<Slot720>, fallback: FallbackPolicy, setMode: Boolean, setCount: Int?): NumberConfig720 =
+    NumberConfig720(slots, fallback, NumberConfig720.CURRENT_SCHEMA, current.revision + 1, setMode, setCount ?: current.setCount)

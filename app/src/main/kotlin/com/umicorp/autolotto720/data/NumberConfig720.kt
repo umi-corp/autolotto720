@@ -55,8 +55,12 @@ data class NumberConfig720(
     val schemaVersion: Int,
     val revision: Long,
     val setMode: Boolean = false,
+    val setCount: Int = 1,
 ) {
-    init { require(slots.size == 5) { "슬롯은 5개여야 합니다: ${slots.size}개" } }
+    init {
+        require(slots.size == 5) { "슬롯은 5개여야 합니다: ${slots.size}개" }
+        require(setCount in 1..MAX_SET_COUNT) { "세트 수는 1~${MAX_SET_COUNT}여야 합니다: $setCount" }
+    }
 
     /** 설정된(=구매 대상) 게임 수. 세트 모드는 5개 조 = 항상 5게임. */
     val gameCount: Int get() = if (setMode) 5 else slots.count { it != Slot720.Unset }
@@ -67,12 +71,14 @@ data class NumberConfig720(
         put("revision", revision)
         put("fallback", fallback.name)
         put("setMode", setMode)
+        if (setMode) put("setCount", setCount)
         put("slots", JSONArray().apply { slots.forEach { put(slotToJson(it)) } })
     }.toString()
 
     companion object {
         /** 현재 스키마 버전. setMode(세트) 데이터만 v2. 미지(미래) 버전은 휴리스틱 파싱 금지 → 안전 기본값으로. */
         const val CURRENT_SCHEMA = 2
+        const val MAX_SET_COUNT = 5
         private const val MIN_SCHEMA = 1
 
         /** 전부 Unset·기본 폴백·revision 0(구매 안 함). 초기설정은 게임 없음 — A 게임부터 직접 설정. */
@@ -92,6 +98,7 @@ data class NumberConfig720(
             val schema = obj.optInt("schemaVersion", -1)
             if (schema !in MIN_SCHEMA..CURRENT_SCHEMA) return empty()   // 미지(미래) 버전만 fail-closed
             val setMode = schema >= 2 && obj.optBoolean("setMode", false)   // 세트는 v2에서만 — v1의 오탁 필드 무시
+            val setCount = (obj.opt("setCount") as? Int)?.takeIf { setMode && it in 1..MAX_SET_COUNT } ?: 1
             val revision = obj.optLong("revision", 0L).coerceAtLeast(0L)
             val fallback = runCatching { FallbackPolicy.valueOf(obj.optString("fallback")) }
                 .getOrDefault(FallbackPolicy.REASSIGN_ALL)
@@ -104,7 +111,7 @@ data class NumberConfig720(
             }
             // schemaVersion 필드는 CURRENT로 정규화(원래 계약) — 디스크 v1/v2 구분은 setMode가 담당,
             // 저장 시 toJson이 setMode로 스키마를 재도출하므로 인메모리 값은 왕복 불변식만 지키면 된다.
-            return NumberConfig720(slots, fallback, CURRENT_SCHEMA, revision, setMode)
+            return NumberConfig720(slots, fallback, CURRENT_SCHEMA, revision, setMode, setCount)
         }
 
         private fun slotToJson(slot: Slot720): JSONObject = JSONObject().apply {
