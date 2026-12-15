@@ -2,8 +2,10 @@ package com.umicorp.autolotto720
 
 import com.umicorp.autolotto720.data.BudgetGuard
 import com.umicorp.autolotto720.data.NumberConfig720
+import com.umicorp.autolotto720.data.SecureKeys
 import com.umicorp.autolotto720.data.SecureStore
 import com.umicorp.autolotto720.data.SpendEntry
+import com.umicorp.autolotto720.data.Ticket720
 import com.umicorp.autolotto720.dhlottery.AuthService
 import com.umicorp.autolotto720.dhlottery.Crypto720
 import com.umicorp.autolotto720.dhlottery.DhlotteryException
@@ -12,6 +14,8 @@ import com.umicorp.autolotto720.dhlottery.PurchaseResult720
 import com.umicorp.autolotto720.dhlottery.PurchaseService720
 import com.umicorp.autolotto720.dhlottery.Round720
 import com.umicorp.autolotto720.dhlottery.SetStop
+import com.umicorp.autolotto720.scheduler.AutoPurchaseWorker
+import com.umicorp.autolotto720.scheduler.AutoReEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +40,7 @@ import org.junit.Test
 import java.io.IOException
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -448,6 +453,91 @@ class SetPurchaseDriverTest {
         disk.clear()
         buy(2, writeProgress = false)
         assertNull(store.getSetProgress())
+    }
+
+    // ---------- 프로세스 사망: 요청을 받는 순간의 디스크 사본으로 재실행한다(예외로 흉내 내지 않는다) ----------
+
+    /** (a) 세트 1 connPro (b) 세트 2 makeAutoNo (c) 세트 2 connPro를 받는 순간의 디스크 사본. */
+    private fun twoSetsWithDeathSnapshots(): Map<String, HashMap<String, Any?>> = runBlocking {
+        val copies = mutableMapOf<String, HashMap<String, Any?>>()
+        site.onRequest = { path, set ->
+            when {
+                path == "/connPro.do" && set == 1 -> copies["a"] = HashMap(disk)
+                path == "/makeAutoNo.do" && set == 2 -> copies["b"] = HashMap(disk)
+                path == "/connPro.do" && set == 2 -> copies["c"] = HashMap(disk)
+            }
+        }
+        buy(2, writeProgress = true)
+        site.onRequest = { _, _ -> }
+        copies
+    }
+
+    /** 사본으로 새 프로세스처럼 예약 구매 재진입 판단을 돌리고, 통과하면 실제로 다시 산다. 더 나간 connPro 수를 돌려준다. */
+    private fun rerunOn(copy: HashMap<String, Any?>): Pair<AutoReEntry, Int> = runBlocking {
+        val reopened = mapStore(copy)
+        val gate = AutoPurchaseWorker.reEntry(
+            ZonedDateTime.now(clock),
+            scopedRound = { accountScopedRound(reopened.getLastPurchasedRound(), reopened.getLastPurchaseOwner(), OWNER) },
+            pendingRaw = { reopened.getPendingPurchase() },
+        )
+        val before = site.connPro
+        if (gate is AutoReEntry.Proceed) buy(2, on = reopened, writeProgress = true)
+        gate to site.connPro - before
+    }
+
+    @Test fun `rerun after process death at any point between sets sends no further payment`() {
+        val copies = twoSetsWithDeathSnapshots()
+        assertEquals(2, site.connPro)
+
+        assertEquals(AutoReEntry.PendingUnresolved to 0, rerunOn(copies.getValue("a")))   // PENDING 가드
+        assertEquals(AutoReEntry.AlreadyPurchased to 0, rerunOn(copies.getValue("b")))   // 회차 가드
+        assertEquals(AutoReEntry.AlreadyPurchased to 0, rerunOn(copies.getValue("c")))   // 회차 가드
+        assertEquals(2, rerunOn(HashMap()).second)   // 빈 디스크면 실제로 다시 산다 — 위 0회가 공허하지 않다
+    }
+
+    @Test fun `death states hold PENDING for the set in flight and guard plus ledger for paid sets`() {
+        val copies = twoSetsWithDeathSnapshots()
+
+        val a = mapStore(copies.getValue("a"))
+        assertEquals(SpendEntry(round, DAY, 5000), parsePending(a.getPendingPurchase()))
+        assertEquals(0, a.getLastPurchasedRound())
+        assertEquals(0, ledgerInRound(a))
+
+        for (key in listOf("b", "c")) {
+            val s = mapStore(copies.getValue(key))
+            assertEquals(round, s.getLastPurchasedRound())
+            assertEquals(5000, ledgerInRound(s))
+            assertEquals(SpendEntry(round, DAY, 5000), parsePending(s.getPendingPurchase()))
+            assertEquals(SetProgress(round, OWNER, 2, 1, NUMBERS.take(1)), parseSetProgress(s.getSetProgress()))
+        }
+    }
+
+    @Test fun `history with 10 tickets confirms set 2 from the death copy, 5 tickets do not`() {
+        val c = mapStore(twoSetsWithDeathSnapshots().getValue("c"))
+        val raw = c.getPendingPurchase()
+        val expected = expectedRoundAmount(ledgerInRound(c), parsePending(raw)!!.amount, parsePendingLedgerOk(raw))
+
+        assertEquals(10_000, expected)
+        assertTrue(isRoundCoveredByHistory(round, expected, historyTickets(10)))
+        assertFalse(isRoundCoveredByHistory(round, expected, historyTickets(5)))
+    }
+
+    @Test fun `a broken or discarded progress record does not change the re-entry decision`() {
+        for ((key, copy) in twoSetsWithDeathSnapshots()) {
+            val decision = rerunOn(HashMap(copy))
+
+            val broken = HashMap(copy).apply { put(SecureKeys.SET_PROGRESS, """{"round":$round,"owner":"$OWNER","sets":2,"done":3,"numbers":[]}""") }
+            assertNull(key, parseSetProgress(mapStore(broken).getSetProgress()))
+            assertEquals(key, decision, rerunOn(broken))
+
+            val discarded = HashMap(copy).also { mapStore(it).clearSetProgress() }
+            assertNull(key, mapStore(discarded).getSetProgress())
+            assertEquals(key, decision, rerunOn(discarded))
+        }
+    }
+
+    private fun historyTickets(n: Int) = List(n) {
+        Ticket720(round = round, jo = it % 5 + 1, number = NUMBERS[it / 5], purchaseDate = LocalDateTime.of(2026, 7, 16, 23, 0))
     }
 
     // ---------- 테스트 서버 ----------
