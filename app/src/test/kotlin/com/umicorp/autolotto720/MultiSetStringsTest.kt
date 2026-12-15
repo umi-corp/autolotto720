@@ -94,6 +94,16 @@ class MultiSetStringsTest {
     }
 
     @Test
+    fun `dialog bodies split into the same number of lines in every language`() {
+        val lineCounts = mapOf("instantConfirmSetBody" to 4, "instantBudgetExceededBody" to 2)
+        languages.forEach { dir ->
+            lineCounts.forEach { (key, lines) ->
+                assertEquals("$dir/$key", lines, text(dir, key)?.split("\\n")?.size)
+            }
+        }
+    }
+
+    @Test
     fun `settings hints name the Numbers tab in every language`() {
         val numbersTab = mapOf("values" to "번호 탭", "values-en" to "Numbers tab", "values-ja" to "番号タブ")
         numbersTab.forEach { (dir, tab) ->
