@@ -115,11 +115,6 @@ class PurchaseSetupViewModel(private val container: AppContainer) : ViewModel() 
 
     fun setAutoEnabled(v: Boolean) { viewModelScope.launch { container.setAutoEnabled(v) } }
 
-    /** committed 5슬롯+폴백정책+세트모드 저장(revision 단조 증가). 구매는 활성화하지 않는다. */
-    fun saveConfig(slots: List<Slot720>, fallback: FallbackPolicy, setMode: Boolean) {
-        viewModelScope.launch { container.saveNumberConfig(slots, fallback, setMode) }
-    }
-
     /**
      * 세트 토글 전용 — commit 완료를 대기하고 성공 여부를 반환한다(호출자가 성공 시에만 `saved`를 켠다).
      * 컨테이너의 [AppContainer.saveNumberConfig]가 configMutex로 저장 순서를 직렬화하므로, 빠른 토글에도

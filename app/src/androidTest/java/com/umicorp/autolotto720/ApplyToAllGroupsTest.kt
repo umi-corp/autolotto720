@@ -26,7 +26,7 @@ class ApplyToAllGroupsTest {
         val previous = listOf(Slot720.Manual(1, digits)) + List(4) { Slot720.Unset }
         runBlocking {
             app.ensureHydrated()
-            assertTrue(app.saveNumberConfig(previous, FallbackPolicy.GIVE_UP, false))
+            assertTrue(app.saveNumberConfig(previous, FallbackPolicy.GIVE_UP, false, app.numberConfig.value.setCount))
         }
         fun freshConfig() = runBlocking {
             AppContainer(activity).also { it.ensureHydrated() }.numberConfig.value
