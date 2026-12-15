@@ -41,6 +41,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -148,6 +149,20 @@ class NumbersSetCardTest {
         assertEquals(2, runBlocking { AppContainer(activity).also { it.ensureHydrated() }.numberConfig.value.setCount })
         screen.onNodeWithText(str(R.string.buttonSaveDone)).assertExists()
 
+        screen.onNode(hasText(str(R.string.buttonBudgetSettings)) and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)))
+            .performClick()
+        screen.waitUntil(5_000) { opened == 1 }
+    }
+
+    @Test fun slotModeSavingOverTheLimitOffersBudgetSettings() {
+        arrange(setMode = false, slots = List(5) { Slot720.FullAuto }, daily = 3_000, round = 3_000)
+        var opened by mutableIntStateOf(0)
+        screen.setContent { PurchaseSetupScreen(onOpenBudgetSettings = { opened++ }) }
+
+        screen.onNodeWithText(str(R.string.buttonSaveDone)).performScrollTo().performClick()
+
+        val saved = str(R.string.snackbarSaveSuccess, 5)
+        screen.waitUntil(5_000) { screen.onAllNodes(hasText(saved)).fetchSemanticsNodes().isNotEmpty() }
         screen.onNode(hasText(str(R.string.buttonBudgetSettings)) and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)))
             .performClick()
         screen.waitUntil(5_000) { opened == 1 }

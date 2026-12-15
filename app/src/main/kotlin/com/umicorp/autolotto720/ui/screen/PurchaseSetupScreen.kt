@@ -635,15 +635,17 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier, onOpenBudgetSettings: () 
                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                             if (!save(editorConfig())) return@launch
                             val savedConfig = vm.config.value
-                            if (!savedConfig.setMode) {
-                                snackbar.showSnackbar(
-                                    if (gameCount == 0) context.getString(R.string.snackbarSaveEmpty)
-                                    else context.getString(R.string.snackbarSaveSuccess, gameCount),
-                                )
-                            } else if (limitWarning(attemptAmount(savedConfig), vm.dailyBudget.value, vm.weeklyBudget.value) == null) {
-                                snackbar.showSnackbar(context.getString(R.string.snackbarSaveSets, savedConfig.setCount))
+                            val overLimit = limitWarning(attemptAmount(savedConfig), vm.dailyBudget.value, vm.weeklyBudget.value) != null
+                            val message = when {
+                                !savedConfig.setMode && gameCount == 0 -> context.getString(R.string.snackbarSaveEmpty)
+                                !savedConfig.setMode -> context.getString(R.string.snackbarSaveSuccess, gameCount)
+                                overLimit -> context.getString(R.string.snackbarSaveSetsOverLimit, savedConfig.setCount)
+                                else -> context.getString(R.string.snackbarSaveSets, savedConfig.setCount)
+                            }
+                            if (!overLimit) {
+                                snackbar.showSnackbar(message)
                             } else if (snackbar.showSnackbar(
-                                    context.getString(R.string.snackbarSaveSetsOverLimit, savedConfig.setCount),
+                                    message,
                                     actionLabel = context.getString(R.string.buttonBudgetSettings),
                                     duration = SnackbarDuration.Long,
                                 ) == SnackbarResult.ActionPerformed
