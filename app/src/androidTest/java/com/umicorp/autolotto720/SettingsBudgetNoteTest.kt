@@ -1,30 +1,18 @@
 package com.umicorp.autolotto720
 
-import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -34,12 +22,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.toSize
-import com.umicorp.autolotto720.data.FallbackPolicy
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.Slot720
 import com.umicorp.autolotto720.ui.screen.AutoGamesRow
@@ -51,7 +35,6 @@ import com.umicorp.autolotto720.ui.theme.AutoLotto720Theme
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -63,33 +46,18 @@ class SettingsBudgetNoteTest {
 
     private val activity get() = screen.activity
     private val app get() = activity.appContainer
-    private lateinit var original: Triple<NumberConfig720, Int, Int>
+    private lateinit var device: DeviceBudgetState
 
-    @Before fun rememberDeviceState() = runBlocking {
-        app.ensureHydrated()
-        original = Triple(app.numberConfig.value, app.dailyBudget.value, app.weeklyBudget.value)
-    }
+    @Before fun rememberDeviceState() { device = DeviceBudgetState(app) }
 
-    @After fun restoreDeviceState() = runBlocking {
-        val (config, daily, round) = original
-        app.saveNumberConfig(config.slots, config.fallback, config.setMode, config.setCount)
-        app.setDailyBudget(daily)
-        app.setWeeklyBudget(round)
-    }
-
-    private fun arrange(setMode: Boolean, setCount: Int = 1, daily: Int, round: Int) =
-        runBlocking {
-            assertTrue(app.saveNumberConfig(List(5) { Slot720.Unset }, FallbackPolicy.REASSIGN_ALL, setMode, setCount))
-            app.setDailyBudget(daily)
-            app.setWeeklyBudget(round)
-        }
+    @After fun restoreDeviceState() = device.restore()
 
     private fun str(id: Int, vararg args: Any) = activity.getString(id, *args)
     private fun showSettings(onNavigateToNumbers: () -> Unit = {}) =
         screen.setContent { SettingsScreen(onNavigateToNumbers = onNavigateToNumbers) }
 
     @Test fun defaultLimitsAndOneSetExplainTheLimitAndShowThePerDrawTotal() {
-        arrange(setMode = true, setCount = 1, daily = 5_000, round = 5_000)
+        device.arrange(setMode = true, setCount = 1, daily = 5_000, round = 5_000)
         showSettings()
 
         screen.onNodeWithText(str(R.string.budgetLimitNote)).performScrollTo().assertIsDisplayed()
@@ -100,7 +68,7 @@ class SettingsBudgetNoteTest {
     }
 
     @Test fun totalOverBothLimitsWarnsAndMarksBothRows() {
-        arrange(setMode = true, setCount = 2, daily = 5_000, round = 5_000)
+        device.arrange(setMode = true, setCount = 2, daily = 5_000, round = 5_000)
         showSettings()
 
         screen.onNodeWithText(str(R.string.budgetCurrentOverLimit, "10,000")).performScrollTo().assertIsDisplayed()
@@ -110,7 +78,7 @@ class SettingsBudgetNoteTest {
     }
 
     @Test fun raisingTheLimitsReturnsToTheCurrentSettingAndClearsTheMarks() {
-        arrange(setMode = true, setCount = 2, daily = 5_000, round = 5_000)
+        device.arrange(setMode = true, setCount = 2, daily = 5_000, round = 5_000)
         showSettings()
         val overLimit = hasText(str(R.string.budgetCurrentOverLimit, "10,000"))
         screen.onNode(overLimit).performScrollTo()
@@ -128,7 +96,7 @@ class SettingsBudgetNoteTest {
     }
 
     @Test fun noSavedGamesAskToChooseTheAmountInTheNumbersTab() {
-        arrange(setMode = false, daily = 5_000, round = 5_000)
+        device.arrange(setMode = false, daily = 5_000, round = 5_000)
         showSettings()
 
         screen.onNodeWithText(str(R.string.budgetCurrentSettingEmpty)).performScrollTo().assertIsDisplayed()
@@ -136,7 +104,7 @@ class SettingsBudgetNoteTest {
     }
 
     @Test fun limitDialogShowsTheNumbersTabTotalUnderTheInput() {
-        arrange(setMode = true, setCount = 2, daily = 150_000, round = 150_000)
+        device.arrange(setMode = true, setCount = 2, daily = 150_000, round = 150_000)
         showSettings()
 
         screen.onNode(hasText(str(R.string.budgetDailyLabel)) and hasClickAction()).performScrollTo().performClick()
@@ -145,7 +113,7 @@ class SettingsBudgetNoteTest {
     }
 
     @Test fun numbersTabButtonOpensTheNumbersTabUnderItsScreenReaderName() {
-        arrange(setMode = true, setCount = 1, daily = 5_000, round = 5_000)
+        device.arrange(setMode = true, setCount = 1, daily = 5_000, round = 5_000)
         var opened = 0
         showSettings { opened++ }
         val button = hasContentDescription(str(R.string.cdGoToNumbersTab)) and hasClickAction()
@@ -156,14 +124,14 @@ class SettingsBudgetNoteTest {
             .performClick()
         assertEquals(1, opened)
 
-        arrange(setMode = true, setCount = 2, daily = 5_000, round = 5_000)
+        device.arrange(setMode = true, setCount = 2, daily = 5_000, round = 5_000)
         screen.waitUntil(5_000) { exists(hasText(str(R.string.budgetCurrentOverLimit, "10,000"))) }
         screen.onNode(button).performScrollTo().performClick()
         assertEquals(2, opened)
     }
 
     @Test fun explanationAndCurrentSettingReadAsOneBlock() {
-        arrange(setMode = true, setCount = 1, daily = 5_000, round = 5_000)
+        device.arrange(setMode = true, setCount = 1, daily = 5_000, round = 5_000)
         showSettings()
 
         screen.onNode(hasText(str(R.string.budgetLimitNote)) and hasText(str(R.string.budgetCurrentSetting, "5,000")))
@@ -188,19 +156,12 @@ class SettingsBudgetNoteTest {
     }
 
     @Test fun noteFitsAtLargeFontScalesAndDropsTheButtonBelowANarrowSentence() {
-        val ko = activity.createConfigurationContext(
-            Configuration(activity.resources.configuration).apply { setLocale(Locale.KOREAN) },
-        )
+        val ko = activity.withLocale(Locale.KOREAN)
         var fontScale by mutableFloatStateOf(1f)
         var width by mutableStateOf(400.dp)
         var state by mutableStateOf(5_000 to false)
         screen.setContent {
-            CompositionLocalProvider(
-                LocalContext provides ko,
-                LocalConfiguration provides ko.resources.configuration,
-                LocalResources provides ko.resources,
-                LocalDensity provides Density(LocalDensity.current.density, fontScale),
-            ) {
+            LocaleAndFontScale(ko, fontScale) {
                 AutoLotto720Theme {
                     Box(Modifier.width(width).testTag(NOTE_BOX)) {
                         BudgetLimitNote(total = state.first, overLimit = state.second, onNavigateToNumbers = {}, modifier = Modifier.testTag(NOTE))
@@ -220,7 +181,7 @@ class SettingsBudgetNoteTest {
             state = s
             screen.waitForIdle()
             val at = "$sentence @ $w × $scale"
-            assertTextFits(at)
+            screen.assertTextFits(NOTE, at, minTexts = 3)
             inline[Triple(w, scale, sentence)] = assertButtonBesideOrBelow(sentence, ko.getString(R.string.cdGoToNumbersTab), at)
         }
         val s28 = ko.getString(R.string.budgetCurrentSetting, "5,000")
@@ -245,30 +206,6 @@ class SettingsBudgetNoteTest {
         }
         return inline
     }
-
-    private fun assertTextFits(at: String) {
-        val container = bounds(screen.onNodeWithTag(NOTE).fetchSemanticsNode())
-        val texts = screen.onAllNodes(
-            hasAnyAncestor(hasTestTag(NOTE)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Text),
-            useUnmergedTree = true,
-        ).fetchSemanticsNodes()
-        assertTrue("no text in the note at $at", texts.size >= 3)
-        texts.forEach { node ->
-            val r = layoutOf(node)
-            val name = node.config.getOrNull(SemanticsProperties.Text)
-            assertFalse("$name truncated at $at", r.didOverflowHeight || r.isLineEllipsized(r.lineCount - 1))
-            val b = bounds(node)
-            assertTrue(
-                "$name at $at: $b outside $container",
-                b.left >= container.left - 1 && b.right <= container.right + 1 && b.top >= container.top - 1 && b.bottom <= container.bottom + 1,
-            )
-        }
-    }
-
-    private fun bounds(node: SemanticsNode) = Rect(node.positionInRoot, node.size.toSize())
-
-    private fun layoutOf(node: SemanticsNode): TextLayoutResult =
-        mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
 
     private fun exists(matcher: SemanticsMatcher) =
         screen.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()

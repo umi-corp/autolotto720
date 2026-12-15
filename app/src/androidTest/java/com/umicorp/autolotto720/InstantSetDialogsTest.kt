@@ -1,29 +1,16 @@
 package com.umicorp.autolotto720
 
-import android.content.Context
-import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -32,10 +19,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.toSize
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.Slot720
 import com.umicorp.autolotto720.data.Ticket720
@@ -47,7 +31,6 @@ import com.umicorp.autolotto720.ui.screen.SetResultLines
 import com.umicorp.autolotto720.ui.theme.AutoLotto720Theme
 import com.umicorp.autolotto720.ui.vm.PurchaseSetupViewModel.InstantState
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -94,9 +77,6 @@ class InstantSetDialogsTest {
     private fun assertShown(text: String) = screen.onNodeWithText(text).assertIsDisplayed()
 
     private fun assertAbsent(text: String) = screen.onNodeWithText(text).assertDoesNotExist()
-
-    private fun layoutOf(node: SemanticsNode): TextLayoutResult =
-        mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
 
     private fun textColor(text: String): Color = layoutOf(screen.onNodeWithText(text).fetchSemanticsNode()).layoutInput.style.color
 
@@ -256,13 +236,7 @@ class InstantSetDialogsTest {
         var fontScale by mutableFloatStateOf(1f)
         var locale by mutableStateOf(Locale.KOREAN)
         screen.setContent {
-            val localized = localized(locale)
-            CompositionLocalProvider(
-                LocalContext provides localized,
-                LocalConfiguration provides localized.resources.configuration,
-                LocalResources provides localized.resources,
-                LocalDensity provides Density(LocalDensity.current.density, fontScale),
-            ) {
+            LocaleAndFontScale(activity.withLocale(locale), fontScale) {
                 AutoLotto720Theme {
                     Column(Modifier.width(232.dp).testTag("lines")) { SetResultLines(lines, fromHistory = false) }
                 }
@@ -273,7 +247,7 @@ class InstantSetDialogsTest {
                 locale = l
                 fontScale = scale
                 screen.waitForIdle()
-                assertTextFits("lines", "$l@$scale", ballDigits = setOf("7", "8"))
+                screen.assertTextFits("lines", "$l@$scale", truncationExempt = setOf("7", "8"))
                 listOf("7", "8").forEach { digit ->
                     val balls = screen.onAllNodes(hasText(digit) and hasAnyAncestor(hasTestTag("lines")), useUnmergedTree = true)
                         .fetchSemanticsNodes()
@@ -284,32 +258,6 @@ class InstantSetDialogsTest {
                     assertTrue("balls $digit squeezed at $l@$scale: $widths", widths.first() > 0 && widths.distinct().size == 1)
                 }
             }
-        }
-    }
-
-    private fun localized(locale: Locale): Context =
-        activity.createConfigurationContext(Configuration(activity.resources.configuration).apply { setLocale(locale) })
-
-    private fun bounds(node: SemanticsNode) = Rect(node.positionInRoot, node.size.toSize())
-
-    private fun assertTextFits(tag: String, at: String, ballDigits: Set<String>) {
-        val container = bounds(screen.onNode(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNode())
-        val texts = screen.onAllNodes(
-            hasAnyAncestor(hasTestTag(tag)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Text),
-            useUnmergedTree = true,
-        ).fetchSemanticsNodes()
-        assertTrue("no text under $tag", texts.isNotEmpty())
-        texts.forEach { node ->
-            val r = layoutOf(node)
-            val name = node.config.getOrNull(SemanticsProperties.Text)
-            if (name?.singleOrNull()?.text !in ballDigits) {
-                assertFalse("$name truncated at $at", r.didOverflowHeight || r.isLineEllipsized(r.lineCount - 1))
-            }
-            val b = bounds(node)
-            assertTrue(
-                "$name at $at: $b outside $container",
-                b.left >= container.left - 1 && b.right <= container.right + 1 && b.top >= container.top - 1 && b.bottom <= container.bottom + 1,
-            )
         }
     }
 
