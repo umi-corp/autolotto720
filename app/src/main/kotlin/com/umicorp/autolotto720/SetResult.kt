@@ -47,7 +47,7 @@ fun setResultView(result: PurchaseResult720): SetResultView {
         SetResultLine.Tickets(if (result.confirmedByHistory) null else i + 1, tickets.map { it.jo }.sorted(), number)
     }
     val full = ticketLines.count { it.groups.size == TICKETS_PER_SET }
-    val stop = result.stop
+    val stop = result.stop?.takeUnless { it == SetStop.RecordFailed && full == result.requestedSets }
         ?: return SetResultView(SetResultTitle.DONE, listOf(SetResultLine.Summary(result.round, full, result.tickets.size)) + ticketLines)
     val inDoubt = stop is SetStop.Unknown || stop is SetStop.InSetPartial
     val remaining = result.requestedSets - full - if (inDoubt) 1 else 0

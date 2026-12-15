@@ -212,9 +212,12 @@ class InstantSetDialogsTest {
         assertError(str(R.string.setRemainingNotPurchased, 2))
     }
 
-    @Test fun recordFailureKeepsTheSetLinesAndWarns() {
-        show(InstantState.Success(PurchaseResult720(ROUND, set(A), 5_000, requestedSets = 1), guardSaved = false, setMode = true))
+    @Test fun recordFailureOfTheOnlySetShowsTheSuccessTitleAndWarns() {
+        val paidNotRecorded = PurchaseResult720(ROUND, set(A), 5_000, requestedSets = 1, stop = SetStop.RecordFailed, recordFailed = true)
+        show(InstantState.Success(paidNotRecorded, guardSaved = false, setMode = true))
 
+        assertShown(str(R.string.instantSuccessTitle))
+        assertAbsent(str(R.string.instantPartialTitle))
         assertShown(str(R.string.setPurchaseSummary, ROUND, 1, 5))
         assertError(str(R.string.instantGuardSaveFailed))
     }

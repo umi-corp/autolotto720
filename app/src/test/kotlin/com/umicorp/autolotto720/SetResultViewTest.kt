@@ -153,6 +153,21 @@ class SetResultViewTest {
         }
     }
 
+    @Test fun `the last set paid but not recorded reads as a complete purchase`() {
+        val result = PurchaseResult720(round, set("482913"), 5_000, requestedSets = 1, stop = SetStop.RecordFailed, recordFailed = true)
+
+        assertEquals(
+            SetResultView(SetResultTitle.DONE, listOf(Summary(round, sets = 1, tickets = 5), full(1, "482913"))),
+            setResultView(result),
+        )
+    }
+
+    @Test fun `a set paid but not recorded with sets left is partial with the remaining sets`() {
+        val result = stoppedAfterSet1(SetStop.RecordFailed).copy(recordFailed = true)
+
+        assertEquals(SetResultView(SetResultTitle.PARTIAL, afterSet1), setResultView(result))
+    }
+
     @Test fun `the buy-more hint appears only for a server rejection or a low balance`() {
         val stops = listOf(
             SetStop.Rejected(DhlotteryException("거절")), SetStop.BalanceLow, SetStop.BalanceUnknown, SetStop.PendingWriteFailed,
