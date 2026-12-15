@@ -67,11 +67,12 @@ data class NumberConfig720(
 
     /** canonical JSON(필드 고정 순서) — 저장·해시 공용. */
     fun toJson(): String = JSONObject().apply {
-        put("schemaVersion", if (setMode) 2 else 1)   // 세트 미사용자는 v1 유지 → 구버전 앱 무손실
+        val v2 = setMode || setCount != 1
+        put("schemaVersion", if (v2) 2 else 1)   // 세트 미사용자는 v1 유지 → 구버전 앱 무손실
         put("revision", revision)
         put("fallback", fallback.name)
         put("setMode", setMode)
-        if (setMode) put("setCount", setCount)
+        if (v2) put("setCount", setCount)
         put("slots", JSONArray().apply { slots.forEach { put(slotToJson(it)) } })
     }.toString()
 
@@ -98,7 +99,7 @@ data class NumberConfig720(
             val schema = obj.optInt("schemaVersion", -1)
             if (schema !in MIN_SCHEMA..CURRENT_SCHEMA) return empty()   // 미지(미래) 버전만 fail-closed
             val setMode = schema >= 2 && obj.optBoolean("setMode", false)   // 세트는 v2에서만 — v1의 오탁 필드 무시
-            val setCount = (obj.opt("setCount") as? Int)?.takeIf { setMode && it in 1..MAX_SET_COUNT } ?: 1
+            val setCount = (obj.opt("setCount") as? Int)?.takeIf { schema >= 2 && it in 1..MAX_SET_COUNT } ?: 1
             val revision = obj.optLong("revision", 0L).coerceAtLeast(0L)
             val fallback = runCatching { FallbackPolicy.valueOf(obj.optString("fallback")) }
                 .getOrDefault(FallbackPolicy.REASSIGN_ALL)

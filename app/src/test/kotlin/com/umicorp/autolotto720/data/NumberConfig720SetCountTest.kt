@@ -34,6 +34,18 @@ class NumberConfig720SetCountTest {
         assertEquals(1, NumberConfig720.fromJson(v1)!!.setCount)
     }
 
+    @Test fun `slot mode keeps the last set count`() {
+        val slotMode = NumberConfig720.empty().copy(setMode = false, setCount = 3)
+        val back = NumberConfig720.fromJson(slotMode.toJson())!!
+        assertEquals(false, back.setMode)
+        assertEquals(3, back.setCount)
+    }
+
+    @Test fun `slot mode that never left one set stays schema 1 for older app versions`() {
+        val json = NumberConfig720.empty().copy(setMode = false, setCount = 1).toJson()
+        assertEquals(1, org.json.JSONObject(json).getInt("schemaVersion"))
+    }
+
     @Test(expected = IllegalArgumentException::class) fun `set count outside 1 to 5 cannot be constructed`() {
         NumberConfig720.empty().copy(setMode = true, setCount = 6)
     }
