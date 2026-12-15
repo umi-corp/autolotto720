@@ -7,10 +7,10 @@ import com.umicorp.autolotto720.dhlottery.PartialFailure
 import com.umicorp.autolotto720.dhlottery.PurchaseResult720
 import com.umicorp.autolotto720.dhlottery.Round720
 import com.umicorp.autolotto720.dhlottery.SetStop
-import org.json.JSONArray
-import org.json.JSONObject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.Clock
 import java.time.ZonedDateTime
 import kotlin.coroutines.cancellation.CancellationException
@@ -24,6 +24,21 @@ class PendingWriteFailedException : Exception("결제 준비에 실패했습니�
 /** 세트 1 결과 불명. 메시지는 원인 그대로다. [recorded]=회차 가드·원장·PENDING(원장 반영) commit 성공 여부. */
 class SetResultUnknownException(cause: Exception, val recorded: Boolean) : Exception(cause.message ?: cause.toString(), cause)
 
+/**
+ * 모든조 세트를 [count]개 차례로 산다. 세트마다 PENDING(5,000원) 선기록 → [purchase] 1회 → [SecureStore.recordSet] 한 commit.
+ * 호출부는 PurchaseLock 안에서 합계 예산 검사와 세트 1 앞 충전을 끝낸 뒤 부르고, recordFailed면 예약 자동 구매를 끈다.
+ *
+ * @param count 살 세트 수(1~5). 추가 구매는 1.
+ * @param clock 세트 2부터 판매 시간·회차 불변 확인용.
+ * @param balance 세트 2부터 직전 예치금 조회(무결제). null·예외는 잔액 확인 실패.
+ * @param writeProgress 예약 구매만 true — 세트 수 2 이상이면 확정 세트의 commit에 [SetProgress]를 싣는다.
+ * @param onSetStart 세트 k/N 시작(진행 표시용).
+ * @return 산 세트 전부의 티켓, 멈춘 이유([PurchaseResult720.stop]), 기록 실패 여부([PurchaseResult720.recordFailed]).
+ * @throws PendingWriteFailedException 세트 1 PENDING 선기록 실패(무결제).
+ * @throws SetResultUnknownException 세트 1 결과 불명(기록을 마친 뒤).
+ * @throws com.umicorp.autolotto720.dhlottery.DhlotteryException 세트 1 결제 전 거절(원래 예외).
+ * @throws CancellationException 세트 1 결제 전 취소.
+ */
 suspend fun buySets(
     count: Int,
     round: Int,
@@ -56,9 +71,9 @@ suspend fun buySets(
             if (Round720.isSalesClosed(now) || Round720.getUpcomingDrawRound(now) != round) return result(SetStop.SalesClosed)
             val b = try {
                 balance()
-            } catch (e: CancellationException) {
+            } catch (_: CancellationException) {
                 return result(SetStop.Interrupted)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 null
             }
             if (b == null) return result(SetStop.BalanceUnknown)
