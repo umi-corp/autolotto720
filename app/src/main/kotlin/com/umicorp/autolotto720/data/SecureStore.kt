@@ -245,10 +245,10 @@ class SecureStore internal constructor(context: Context, preferences: SharedPref
     fun setSpendLedger(json: String): Boolean = prefs.edit().putString(SecureKeys.SPEND_LEDGER, json).commit()
 
     /** 지출을 원장에 더하고 7일 초과 정리 후 저장. commit 성공 여부 반환(성공·부분·결과불명 공통). */
-    fun recordSpend(round: Int, today: Long, amount: Int): Boolean {
-        val next = BudgetGuard.record(BudgetGuard.parseLedger(getSpendLedger()), SpendEntry(round, today, amount), today)
-        return setSpendLedger(BudgetGuard.toJson(next))
-    }
+    fun recordSpend(round: Int, today: Long, amount: Int): Boolean = setSpendLedger(ledgerWith(round, today, amount))
+
+    private fun ledgerWith(round: Int, today: Long, amount: Int): String =
+        BudgetGuard.toJson(BudgetGuard.record(BudgetGuard.parseLedger(getSpendLedger()), SpendEntry(round, today, amount), today))
 
     fun getPendingPurchase(): String? = read(SecureKeys.PENDING_PURCHASE)
     /** money-path: commit() 반환으로 영속 성공 확인 — false면 호출부가 결제에 진입하지 않는다. */
@@ -262,11 +262,11 @@ class SecureStore internal constructor(context: Context, preferences: SharedPref
      * false면 아무것도 쓰이지 않았다 — 기존 PENDING이 백업 가드로 남는다.
      */
     fun recordSet(round: Int, owner: String, epochDay: Long, amount: Int, pending: String?, progress: String?): Boolean {
-        val ledger = BudgetGuard.record(BudgetGuard.parseLedger(getSpendLedger()), SpendEntry(round, epochDay, amount), epochDay)
+        val ledger = ledgerWith(round, epochDay, amount)
         val e = prefs.edit()
             .putString(SecureKeys.LAST_PURCHASED_ROUND, round.toString())
             .putString(SecureKeys.LAST_PURCHASE_OWNER, owner)
-            .putString(SecureKeys.SPEND_LEDGER, BudgetGuard.toJson(ledger))
+            .putString(SecureKeys.SPEND_LEDGER, ledger)
         if (pending == null) e.remove(SecureKeys.PENDING_PURCHASE) else e.putString(SecureKeys.PENDING_PURCHASE, pending)
         if (progress != null) e.putString(SecureKeys.SET_PROGRESS, progress)
         return e.commit()

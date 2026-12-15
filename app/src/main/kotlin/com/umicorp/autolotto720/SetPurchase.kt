@@ -62,7 +62,9 @@ suspend fun buySets(
         else null
     fun record(pending: String?): Boolean =
         runCatching { store.recordSet(round, owner, epochDay, SET_PRICE, pending, progress()) }.getOrDefault(false)
+    val pendingBeforePayment = pendingJson(round, epochDay, SET_PRICE, owner = owner)
     val pendingInLedger = pendingJson(round, epochDay, SET_PRICE, ledgerOk = true, owner = owner)
+    val oneSet = NumberConfig720.empty().copy(setMode = true)
 
     for (set in 1..count) {
         if (set >= 2) {
@@ -80,12 +82,12 @@ suspend fun buySets(
             if (b < SET_PRICE) return result(SetStop.BalanceLow)
         }
         onSetStart(set, count)
-        if (!runCatching { store.setPendingPurchase(pendingJson(round, epochDay, SET_PRICE, owner = owner)) }.getOrDefault(false)) {
+        if (!runCatching { store.setPendingPurchase(pendingBeforePayment) }.getOrDefault(false)) {
             if (set == 1) throw PendingWriteFailedException()
             return result(SetStop.PendingWriteFailed)
         }
         val r = try {
-            purchase(NumberConfig720.empty().copy(setMode = true), round)
+            purchase(oneSet, round)
         } catch (e: CancellationException) {
             runCatching { store.clearPendingPurchase() }
             if (set == 1) throw e
@@ -127,8 +129,8 @@ data class SetProgress(val round: Int, val owner: String, val sets: Int, val don
 }
 
 /** 필드 하나라도 없거나 타입·범위가 틀리면 null — 호출부는 기록을 통째로 버린다. */
-fun parseSetProgress(json: String?): SetProgress? = runCatching {
-    val o = JSONObject(json!!)
+fun parseSetProgress(json: String?): SetProgress? = if (json == null) null else runCatching {
+    val o = JSONObject(json)
     val numbers = o.get("numbers") as JSONArray
     SetProgress(
         round = o.get("round") as Int,

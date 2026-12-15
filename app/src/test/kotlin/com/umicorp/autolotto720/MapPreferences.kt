@@ -16,7 +16,7 @@ fun mapStore(disk: MutableMap<String, Any?>, commitOk: () -> Boolean = { true })
 )
 
 /** 맵 기반 SharedPreferences. [commitOk]가 false면 그 commit은 아무것도 쓰지 않고 false를 돌려준다. */
-fun mapPreferences(map: MutableMap<String, Any?>, commitOk: () -> Boolean = { true }): SharedPreferences = proxy { _, method, args ->
+private fun mapPreferences(map: MutableMap<String, Any?>, commitOk: () -> Boolean = { true }): SharedPreferences = proxy { _, method, args ->
     when (method) {
         "contains" -> map.containsKey(args[0])
         "getString" -> map[args[0]] as String? ?: args[1]

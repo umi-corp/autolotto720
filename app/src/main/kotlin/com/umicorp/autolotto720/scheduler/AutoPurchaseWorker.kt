@@ -136,7 +136,8 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 val now = ZonedDateTime.now(Round720.KST)
 
                 step = "sales_close_guard"
-                val gate = when (val decision = reEntry(
+                // round는 이후 모든 경로에 동일 회차로 주입(TOCTOU 제거)
+                val (round, pending) = when (val decision = reEntry(
                     now,
                     scopedRound = {
                         step = "round_guard"
@@ -169,8 +170,6 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                     }
                     is AutoReEntry.Proceed -> decision
                 }
-                val round = gate.round   // 이후 모든 경로에 동일 회차 주입(TOCTOU 제거)
-                val pending = gate.pending
                 val today = LocalDate.now(Round720.KST).toEpochDay()
 
                 step = "budget_guard"

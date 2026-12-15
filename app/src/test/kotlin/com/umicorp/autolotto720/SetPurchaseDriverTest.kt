@@ -74,6 +74,7 @@ class SetPurchaseDriverTest {
     private suspend fun buy(
         count: Int,
         on: SecureStore = store,
+        round: Int = this.round,
         writeProgress: Boolean = false,
         balance: suspend () -> Int? = { 50_000 },
         onSetStart: (Int, Int) -> Unit = { _, _ -> },
@@ -252,7 +253,7 @@ class SetPurchaseDriverTest {
         val thisRound = Round720.getUpcomingDrawRound(ZonedDateTime.now(clock))
         site.onRequest = { path, _ -> if (path == "/connPro.do") clock.now = clock.now.plusSeconds(120) }   // 17:00 넘김
 
-        val r = buySets(3, thisRound, DAY, OWNER, store, clock, { c, rd -> service().purchase(c, rd) }, { balanceCalls++; 50_000 })
+        val r = buy(3, round = thisRound)
 
         assertEquals(5, r.tickets.size)
         assertEquals(SetStop.SalesClosed, r.stop)

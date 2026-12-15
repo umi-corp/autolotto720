@@ -1063,7 +1063,7 @@ fun attemptAmount(config: NumberConfig720): Int =
 
 /** 추가 구매 시도 금액(원) — 모든조 세트 5,000, 완전자동 게임수×1,000. */
 fun extraAttemptAmount(extraSet: Boolean, autoGames: Int): Int =
-    if (extraSet) 5000 else autoGames * 1000
+    if (extraSet) SET_PRICE else autoGames * 1000
 
 /**
  * 구버전 "매수→전부자동" 마이그레이션 산출물 판정(순수) — rev=1이고 수동/반자동 슬롯이 없는 저장본만 정리 대상.
