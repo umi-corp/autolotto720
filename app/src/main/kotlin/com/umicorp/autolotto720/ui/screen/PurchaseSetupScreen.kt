@@ -110,13 +110,19 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.umicorp.autolotto720.PurchaseFailure
 import com.umicorp.autolotto720.R
+import com.umicorp.autolotto720.SetResultLine
+import com.umicorp.autolotto720.SetResultTitle
 import com.umicorp.autolotto720.attemptAmount
 import com.umicorp.autolotto720.classifyPurchaseFailure
 import com.umicorp.autolotto720.data.FallbackPolicy
@@ -125,6 +131,9 @@ import com.umicorp.autolotto720.data.limitWarning
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.Slot720
 import com.umicorp.autolotto720.dhlottery.Feature720
+import com.umicorp.autolotto720.instantSetResultView
+import com.umicorp.autolotto720.setGroupsText
+import com.umicorp.autolotto720.setResultLineText
 import com.umicorp.autolotto720.ui.appViewModel
 import com.umicorp.autolotto720.ui.theme.LgAmber
 import com.umicorp.autolotto720.ui.theme.LgTeal
@@ -248,7 +257,14 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier, onOpenBudgetSettings: () 
             vm.dismissInstant()
         }
     }
-    InstantPurchaseDialogs(instantState, vm)
+    InstantPurchaseDialogs(
+        state = instantState,
+        onConfirmFirst = vm::confirmFirst,
+        onConfirmExtra = vm::confirmExtra,
+        onConfirmExtraSet = vm::confirmExtraSet,
+        onDismiss = vm::dismissInstant,
+        onOpenBudgetSettings = onOpenBudgetSettings,
+    )
 
     // draft → committed 매핑(§4). null이면 확정 불가(수동 6자리 미완성 등).
     fun draftToSlot(): Slot720? = when {
@@ -1341,15 +1357,28 @@ private fun InstantPurchaseCta(
 
 /** 즉시 구매 다이얼로그 — InstantState별 확인/게임수선택/진행/결과/에러. */
 @Composable
-private fun InstantPurchaseDialogs(state: InstantState, vm: PurchaseSetupViewModel) {
+internal fun InstantPurchaseDialogs(
+    state: InstantState,
+    onConfirmFirst: () -> Unit,
+    onConfirmExtra: (games: Int) -> Unit,
+    onConfirmExtraSet: () -> Unit,
+    onDismiss: () -> Unit,
+    onOpenBudgetSettings: () -> Unit,
+) {
     when (state) {
         is InstantState.ConfirmingFirst -> AlertDialog(
-            onDismissRequest = { vm.dismissInstant() },
+            onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.instantConfirmTitle)) },
             text = {
                 if (state.config.setMode) {
-                    // 세트 확정도 슬롯 모드처럼 회차를 표시 — "expectedRound=사용자가 본 회차" 계약 유지(₩5,000 고정).
-                    Text(stringResource(R.string.setModeConfirm, state.round))
+                    // 세트 확정도 슬롯 모드처럼 회차를 표시 — "expectedRound=사용자가 본 회차" 계약 유지.
+                    val sets = state.config.setCount
+                    Text(
+                        boldLine(
+                            stringResource(R.string.instantConfirmSetBody, state.round, sets, sets * 5, formatNumber(attemptAmount(state.config))),
+                            line = 1,
+                        ),
+                    )
                 } else {
                     Text(
                         stringResource(
@@ -1360,29 +1389,37 @@ private fun InstantPurchaseDialogs(state: InstantState, vm: PurchaseSetupViewMod
                 }
             },
             confirmButton = {
-                TextButton(onClick = { vm.confirmFirst() }) { Text(stringResource(R.string.buttonConfirm)) }
+                TextButton(onClick = onConfirmFirst) { Text(stringResource(R.string.buttonConfirm)) }
             },
             dismissButton = {
-                TextButton(onClick = { vm.dismissInstant() }) { Text(stringResource(R.string.buttonCancel)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.buttonCancel)) }
             },
         )
         is InstantState.PickingExtra -> if (state.setMode) {
-            // 저장 설정이 세트 모드 → 추가도 모든조 세트(₩5,000, 새 자동번호 5매). 게임수 선택 없음.
+            // 저장 설정이 세트 모드 → 추가도 모든조 세트 1세트(₩5,000, 새 자동번호 5매). 게임수 선택 없음.
             AlertDialog(
-                onDismissRequest = { vm.dismissInstant() },
+                onDismissRequest = onDismiss,
                 title = { Text(stringResource(R.string.extraPickSetTitle)) },
-                text = { Text(stringResource(R.string.setModeConfirm, state.round)) },
+                text = {
+                    Column {
+                        Text(stringResource(R.string.setModeConfirm, state.round))
+                        if (state.setCount >= 2) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(stringResource(R.string.extraPickSetNote), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                },
                 confirmButton = {
-                    TextButton(onClick = { vm.confirmExtraSet() }) { Text(stringResource(R.string.buttonConfirm)) }
+                    TextButton(onClick = onConfirmExtraSet) { Text(stringResource(R.string.buttonConfirm)) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { vm.dismissInstant() }) { Text(stringResource(R.string.buttonCancel)) }
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.buttonCancel)) }
                 },
             )
         } else {
             var games by rememberSaveable { mutableIntStateOf(1) }   // 회전 시 선택 게임수 유지(F10)
             AlertDialog(
-                onDismissRequest = { vm.dismissInstant() },
+                onDismissRequest = onDismiss,
                 title = { Text(stringResource(R.string.extraPickTitle)) },
                 text = {
                     Column {
@@ -1403,10 +1440,10 @@ private fun InstantPurchaseDialogs(state: InstantState, vm: PurchaseSetupViewMod
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { vm.confirmExtra(games) }) { Text(stringResource(R.string.buttonConfirm)) }
+                    TextButton(onClick = { onConfirmExtra(games) }) { Text(stringResource(R.string.buttonConfirm)) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { vm.dismissInstant() }) { Text(stringResource(R.string.buttonCancel)) }
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.buttonCancel)) }
                 },
             )
         }
@@ -1417,13 +1454,16 @@ private fun InstantPurchaseDialogs(state: InstantState, vm: PurchaseSetupViewMod
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(12.dp))
-                    Text(stringResource(R.string.instantInProgress))
+                    Text(
+                        if (state.sets >= 2) stringResource(R.string.instantSetProgress, state.set, state.sets)
+                        else stringResource(R.string.instantInProgress),
+                    )
                 }
             },
             confirmButton = {},
         )
-        is InstantState.Success -> AlertDialog(
-            onDismissRequest = { vm.dismissInstant() },
+        is InstantState.Success -> if (state.setMode) SetResultDialog(state, onDismiss) else AlertDialog(
+            onDismissRequest = onDismiss,
             // 결제 응답이 아니라 내역 대조로 확정된 결과는 제목·본문을 구분한다 — 티켓이 이번 시도분이 아니라
             // 그 회차 전체라서, 같은 문구를 쓰면 "1게임 샀는데 5게임 완료?"로 읽힌다(실기기 검증에서 확인).
             title = { Text(stringResource(if (state.result.confirmedByHistory) R.string.instantSuccessTitleFromHistory else R.string.instantSuccessTitle)) },
@@ -1480,38 +1520,125 @@ private fun InstantPurchaseDialogs(state: InstantState, vm: PurchaseSetupViewMod
                 }
             },
             confirmButton = {
-                TextButton(onClick = { vm.dismissInstant() }) { Text(stringResource(R.string.buttonConfirm)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.buttonConfirm)) }
             },
         )
         is InstantState.AlreadyPurchased -> InstantNoticeDialog(
             title = stringResource(R.string.instantConfirmTitle),
             text = stringResource(R.string.instantAlreadyPurchased),
-            onDismiss = { vm.dismissInstant() },
+            onDismiss = onDismiss,
         )
         is InstantState.SaleClosed -> InstantNoticeDialog(
             title = stringResource(R.string.instantConfirmTitle),
             text = stringResource(R.string.instantNotSaleTime),
-            onDismiss = { vm.dismissInstant() },
+            onDismiss = onDismiss,
         )
         is InstantState.RoundChanged -> InstantNoticeDialog(
             title = stringResource(R.string.instantConfirmTitle),
             text = stringResource(R.string.instantRoundChanged),
-            onDismiss = { vm.dismissInstant() },
+            onDismiss = onDismiss,
         )
-        is InstantState.BudgetExceeded -> InstantNoticeDialog(
-            title = stringResource(R.string.instantErrorTitle),
-            // 문구는 여기서 인앱 언어로 해석 — 금액은 설정 화면과 동일하게 formatNumber로 천단위 구분.
-            text = stringResource(R.string.budgetExceeded, formatNumber(state.daily), formatNumber(state.weekly)),
-            onDismiss = { vm.dismissInstant() },
-        )
+        is InstantState.BudgetExceeded -> {
+            // 첫 줄(이번 금액)은 굵게, 둘째 줄(한도 두 값)은 작게.
+            val body = stringResource(
+                R.string.instantBudgetExceededBody, formatNumber(state.attempt), formatNumber(state.daily), formatNumber(state.weekly),
+            ).split("\n", limit = 2)
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                title = { Text(stringResource(R.string.instantErrorTitle)) },
+                text = {
+                    Column {
+                        Text(body[0], fontWeight = FontWeight.Bold)
+                        body.getOrNull(1)?.let {
+                            Spacer(Modifier.height(8.dp))
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.buttonConfirm)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { onDismiss(); onOpenBudgetSettings() }) { Text(stringResource(R.string.buttonBudgetSettings)) }
+                },
+            )
+        }
         is InstantState.Error -> InstantNoticeDialog(
             // 결과 불명은 앱 실패가 아니라 서버 응답 미확인 — 제목도 "구매 실패"가 아닌 "확인 필요"로 구분(동행복권측 이슈 인지).
             title = stringResource(if (state.unknown) R.string.instantUnknownTitle else R.string.instantErrorTitle),
             text = if (state.unknown) stringResource(R.string.instantUnknownResult)
             else state.message ?: stringResource(R.string.instantErrorFallback),
-            onDismiss = { vm.dismissInstant() },
+            onDismiss = onDismiss,
         )
         InstantState.Idle, InstantState.NeedsSetup -> Unit
+    }
+}
+
+/** [text]의 [line]번째 줄(0부터)만 굵게 한다. */
+private fun boldLine(text: String, line: Int): AnnotatedString = buildAnnotatedString {
+    text.split("\n").forEachIndexed { i, part ->
+        if (i > 0) append("\n")
+        if (i == line) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(part) } else append(part)
+    }
+}
+
+/** 세트 모드 결과 창. 내역으로 확증한 결과는 기존 "구매 확인됨" 제목과 안내를 쓴다. */
+@Composable
+private fun SetResultDialog(state: InstantState.Success, onDismiss: () -> Unit) {
+    val view = instantSetResultView(state.result)
+    val title = when {
+        state.result.confirmedByHistory -> R.string.instantSuccessTitleFromHistory
+        view.title == SetResultTitle.DONE -> R.string.instantSuccessTitle
+        view.title == SetResultTitle.PARTIAL -> R.string.instantPartialTitle
+        else -> R.string.instantUnknownTitle
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SetResultLines(view.lines, fromHistory = state.result.confirmedByHistory)
+                if (!state.guardSaved) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        stringResource(R.string.instantGuardSaveFailed),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.buttonConfirm)) }
+        },
+    )
+}
+
+/** 세트 결과 본문. 세트 줄은 조 알약 자리에 "1~5조"(일부면 "1·2·4조")를 넣고, 사지 못한 세트·사유는 오류색으로 쓴다. */
+@Composable
+internal fun SetResultLines(lines: List<SetResultLine>, fromHistory: Boolean, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val small = MaterialTheme.typography.bodySmall
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        lines.forEach { line ->
+            when (line) {
+                is SetResultLine.Summary -> {
+                    Text(setResultLineText(context, line))
+                    if (fromHistory) Text(stringResource(R.string.instantSuccessFromHistoryNote), style = small)
+                }
+                is SetResultLine.PartialSummary -> Text(setResultLineText(context, line), fontWeight = FontWeight.Bold)
+                is SetResultLine.Tickets -> JoNumberDisplay(
+                    joLabel = setGroupsText(context, line.groups),
+                    number = line.number,
+                    wrap = true,
+                    leadingLabel = line.set?.let { context.getString(R.string.setPreviewLabel, it) },
+                )
+                SetResultLine.BuyMore -> Text(setResultLineText(context, line), style = small)
+                is SetResultLine.NotPurchased, is SetResultLine.SalesClosed, is SetResultLine.Unknown,
+                is SetResultLine.InSetPartial, is SetResultLine.Reason ->
+                    Text(setResultLineText(context, line), style = small, color = MaterialTheme.colorScheme.error)
+            }
+        }
     }
 }
 

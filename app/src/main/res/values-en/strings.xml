@@ -420,6 +420,7 @@
     <string name="setTotalValue">%1$d tickets · ₩%2$s</string>
     <string name="setPreviewLabel">Set %1$d</string>
     <string name="setGroupsAll">Groups 1–5</string>
+    <string name="setGroupsSome">Groups %1$s</string>
     <string name="setLimitWarnDaily">Total (₩%1$s) exceeds the daily budget limit (₩%2$s), blocking scheduled auto-purchases and immediate purchases.</string>
     <string name="setLimitWarnRound">Total (₩%1$s) exceeds the per-draw budget limit (₩%2$s), blocking scheduled auto-purchases and immediate purchases.</string>
     <string name="setLimitWarnBoth">Total (₩%1$s) exceeds the daily budget limit (₩%2$s) and per-draw budget limit (₩%3$s), blocking scheduled auto-purchases and immediate purchases.</string>

@@ -34,6 +34,7 @@ class MultiSetStringsTest {
         "setTotalValue" to "%1\$d %2\$s",
         "setPreviewLabel" to "%1\$d",
         "setGroupsAll" to "",
+        "setGroupsSome" to "%1\$s",
         "setLimitWarnDaily" to "%1\$s %2\$s",
         "setLimitWarnRound" to "%1\$s %2\$s",
         "setLimitWarnBoth" to "%1\$s %2\$s %3\$s",
@@ -109,5 +110,12 @@ class MultiSetStringsTest {
             assertNotNull("$dir/extraPickBody", body)
             assertFalse("$dir/extraPickBody: $body", body!!.contains(phrase))
         }
+    }
+
+    @Test
+    fun `partial set group label wraps the group list like the all-groups label`() {
+        assertEquals("%1\$s조", text("values", "setGroupsSome"))
+        assertEquals("Groups %1\$s", text("values-en", "setGroupsSome"))
+        assertEquals("%1\$s組", text("values-ja", "setGroupsSome"))
     }
 }

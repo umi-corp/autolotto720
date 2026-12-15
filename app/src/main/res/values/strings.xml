@@ -428,6 +428,7 @@
     <string name="setTotalValue">%1$d매 · ₩%2$s</string>
     <string name="setPreviewLabel">세트 %1$d</string>
     <string name="setGroupsAll">1~5조</string>
+    <string name="setGroupsSome">%1$s조</string>
     <string name="setLimitWarnDaily">합계 ₩%1$s, 1일 예산 한도 ₩%2$s보다 커서 예약 자동 구매와 지금 바로 구매 모두 막힙니다.</string>
     <string name="setLimitWarnRound">합계 ₩%1$s, 회차 예산 한도 ₩%2$s보다 커서 예약 자동 구매와 지금 바로 구매 모두 막힙니다.</string>
     <string name="setLimitWarnBoth">합계 ₩%1$s, 1일 예산 한도 ₩%2$s 및 회차 예산 한도 ₩%3$s보다 커서 예약 자동 구매와 지금 바로 구매 모두 막힙니다.</string>

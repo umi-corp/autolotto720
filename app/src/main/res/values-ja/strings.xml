@@ -420,6 +420,7 @@
     <string name="setTotalValue">%1$d枚・₩%2$s</string>
     <string name="setPreviewLabel">セット%1$d</string>
     <string name="setGroupsAll">1~5組</string>
+    <string name="setGroupsSome">%1$s組</string>
     <string name="setLimitWarnDaily">合計₩%1$sは1日の購入上限（予算上限）₩%2$sを超えています。このままでは予約自動購入も今すぐ購入もできません。</string>
     <string name="setLimitWarnRound">合計₩%1$sは抽選ごとの購入上限（予算上限）₩%2$sを超えています。このままでは予約自動購入も今すぐ購入もできません。</string>
     <string name="setLimitWarnBoth">合計₩%1$sは予算上限（1日の購入上限₩%2$s・抽選ごとの購入上限₩%3$s）を超えています。このままでは予約自動購入も今すぐ購入もできません。</string>

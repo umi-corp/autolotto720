@@ -107,7 +107,7 @@ fun setResultLineText(context: Context, line: SetResultLine): String = when (lin
     SetResultLine.BuyMore -> context.getString(R.string.setBuyMoreHint)
 }
 
-/** 세트 줄의 조 표기: 다섯 조 전부면 "1~5조", 아니면 확인된 조마다 조 라벨을 "·"로 잇는다. */
+/** 세트 줄의 조 표기: 다섯 조 전부면 "1~5조", 아니면 확인된 조 번호를 "·"로 이어 "1·2·4조"로 쓴다. */
 fun setGroupsText(context: Context, groups: List<Int>): String =
     if (groups == (1..TICKETS_PER_SET).toList()) context.getString(R.string.setGroupsAll)
-    else groups.joinToString("·") { context.getString(R.string.joLabel, it) }
+    else context.getString(R.string.setGroupsSome, groups.joinToString("·"))
