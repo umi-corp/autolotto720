@@ -234,7 +234,7 @@ class SettingsBudgetNoteTest {
         val button = bounds(screen.onNode(hasContentDescription(buttonName), useUnmergedTree = true).fetchSemanticsNode())
         val sentenceBox = bounds(text)
         val box = bounds(screen.onNodeWithTag(NOTE_BOX).fetchSemanticsNode())
-        val endPadding = with(screen.density) { 8.dp.toPx() }
+        val endPadding = with(screen.density) { 16.dp.toPx() }
         assertEquals("button not at the right edge at $at", box.right - endPadding, button.right, 1f)
         val inline = button.top < sentenceBox.bottom
         if (inline) {

@@ -733,7 +733,7 @@ internal fun BudgetLimitNote(total: Int, overLimit: Boolean, onNavigateToNumbers
     Column(
         modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
             .semantics(mergeDescendants = true) {},
     ) {
         Text(
@@ -786,7 +786,11 @@ private fun SentenceWithTrailingButton(sentence: @Composable () -> Unit, button:
 @Composable
 private fun NumbersTabButton(onClick: () -> Unit) {
     val name = stringResource(R.string.cdGoToNumbersTab)
-    TextButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = name }) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = name },
+        contentPadding = PaddingValues(start = 12.dp, top = 8.dp, end = 0.dp, bottom = 8.dp),
+    ) {
         Text(stringResource(R.string.buttonNumbersTab), fontWeight = FontWeight.Bold)
         Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
     }
