@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -98,9 +96,7 @@ private val PensionDigitRings = listOf(
  * 조+6자리 번호 표시 (홈 당첨번호 · 내역 티켓 공유, Task11/13). 6자리는 동행복권 연금복권720+
  * 공식 컨셉의 원형 볼(흰 배경 + 자리별 색 테두리)로 렌더링한다(사용자 피드백 — 밋밋한 숫자 대체).
  * [joLabel]은 호출부가 이미 로컬라이즈해 넘긴다(`ui.util.localizedJoLabel`/`rankBonus` 등).
- * [wrap]이면 넘칠 때 공 여섯 개를 한 묶음으로 다음 줄에 보내고, [leadingLabel](세트 번호)을 알약 앞에 붙인다.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun JoNumberDisplay(
     joLabel: String,
@@ -110,9 +106,17 @@ fun JoNumberDisplay(
     matchedSuffix: Int = -1,   // -1=추첨 전(균일 렌더). 0..6=추첨완료 시 맞은 "뒤 k자리"(Rank720.matchedDigits).
     ballPopKey: Any? = null,   // null=정적(내역). 비null(예: 회차)=홈 등장 시 볼별 스태거 팝인(645 동일).
     ballSize: Dp = 30.dp,      // 22.dp=내역 헤더 미니볼(645 미니볼 포트) — 본문 티켓 행(30)과 위계 분리.
-    wrap: Boolean = false,
-    leadingLabel: String? = null,
 ) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        JoGroupPill(joLabel, accent)
+        Spacer(Modifier.width(10.dp))
+        JoNumberBalls(number, matchedSuffix, ballPopKey, ballSize)
+    }
+}
+
+/** 조 알약. [joLabel]이 1~5조 표기 중 하나면 가장 넓은 조 표기 폭을 최소 폭으로 쓴다. */
+@Composable
+fun JoGroupPill(joLabel: String, accent: Color = MaterialTheme.colorScheme.primary) {
     val labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
     val groupLabels = (1..5).map { localizedJoLabel(it) }
     val labelMinWidth = if (joLabel in groupLabels) {
@@ -124,51 +128,34 @@ fun JoNumberDisplay(
     } else {
         0.dp
     }
-    val pill = @Composable {
-        Box(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(accent)
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-                .widthIn(min = labelMinWidth),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(joLabel, color = Color.White, style = labelStyle)
-        }
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(accent)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .widthIn(min = labelMinWidth),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(joLabel, color = Color.White, style = labelStyle)
     }
-    val balls = @Composable {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            number.forEachIndexed { i, ch ->
-                // 추첨완료(matchedSuffix>=0)면 맞은 뒤 k자리는 강조, 앞자리는 흐림. 추첨 전(-1)은 균일.
-                val matched = matchedSuffix >= 0 && i >= number.length - matchedSuffix
-                BallPop(index = i, key = ballPopKey) {
-                    PensionBall(
-                        digit = ch,
-                        ring = PensionDigitRings.getOrElse(i) { PensionDigitRings.last() },
-                        dimmed = matchedSuffix >= 0 && !matched,
-                        matched = matched,
-                        size = ballSize,
-                    )
-                }
+}
+
+/** 6자리 원형 볼 한 줄. 인자는 [JoNumberDisplay]와 같다. */
+@Composable
+fun JoNumberBalls(number: String, matchedSuffix: Int = -1, ballPopKey: Any? = null, ballSize: Dp = 30.dp) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        number.forEachIndexed { i, ch ->
+            // 추첨완료(matchedSuffix>=0)면 맞은 뒤 k자리는 강조, 앞자리는 흐림. 추첨 전(-1)은 균일.
+            val matched = matchedSuffix >= 0 && i >= number.length - matchedSuffix
+            BallPop(index = i, key = ballPopKey) {
+                PensionBall(
+                    digit = ch,
+                    ring = PensionDigitRings.getOrElse(i) { PensionDigitRings.last() },
+                    dimmed = matchedSuffix >= 0 && !matched,
+                    matched = matched,
+                    size = ballSize,
+                )
             }
-        }
-    }
-    if (wrap) {
-        FlowRow(
-            modifier = modifier,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            leadingLabel?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium) }
-            pill()
-            balls()
-        }
-    } else {
-        Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-            pill()
-            Spacer(Modifier.width(10.dp))
-            balls()
         }
     }
 }

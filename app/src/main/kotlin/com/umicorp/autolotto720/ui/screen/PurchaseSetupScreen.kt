@@ -1609,12 +1609,21 @@ internal fun SetResultLines(lines: List<SetResultLine>, fromHistory: Boolean, mo
                     if (fromHistory) Text(stringResource(R.string.instantSuccessFromHistoryNote), style = small)
                 }
                 is SetResultLine.PartialSummary -> Text(setResultLineText(context, line), fontWeight = FontWeight.Bold)
-                is SetResultLine.Tickets -> JoNumberDisplay(
-                    joLabel = setGroupsText(context, line.groups),
-                    number = line.number,
-                    wrap = true,
-                    leadingLabel = line.set?.let { context.getString(R.string.setPreviewLabel, it) },
-                )
+                is SetResultLine.Tickets -> FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    line.set?.let {
+                        Text(
+                            context.getString(R.string.setPreviewLabel, it),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                    JoGroupPill(setGroupsText(context, line.groups))
+                    JoNumberBalls(line.number)
+                }
                 SetResultLine.BuyMore -> Text(setResultLineText(context, line), style = small)
                 is SetResultLine.NotPurchased, is SetResultLine.SalesClosed, is SetResultLine.Unknown,
                 is SetResultLine.InSetPartial, is SetResultLine.Reason ->
