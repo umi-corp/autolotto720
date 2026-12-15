@@ -1,8 +1,5 @@
 package com.umicorp.autolotto720
 
-import android.content.Context
-import android.content.SharedPreferences
-import com.umicorp.autolotto720.data.SecureStore
 import com.umicorp.autolotto720.dhlottery.Crypto720
 import com.umicorp.autolotto720.dhlottery.DhlotterySession
 import okhttp3.mockwebserver.Dispatcher
@@ -24,7 +21,7 @@ class FakeDhlottery(
     var onConnPro: (set: Int) -> Unit = {},
     var history: List<HistoryOrder> = emptyList(),
 ) {
-    data class HistoryOrder(val round: Int, val number: String, val groups: List<Int> = (1..5).toList())
+    data class HistoryOrder(val round: Int, val number: String)
 
     private val server = MockWebServer()
     private val jses = "FAKEELSESSION0123456789ABCDEFGHIJKLMN"
@@ -49,8 +46,7 @@ class FakeDhlottery(
         return DhlotterySession(baseUrl = base, olottoUrl = base, elUrl = base, mobileUrl = base)
     }
 
-    /** 세트 k에 배정되는 번호. */
-    fun setNumber(set: Int) = "48291$set"
+    private fun setNumber(set: Int) = "48291$set"
 
     private fun respond(req: RecordedRequest): MockResponse = when (req.path?.substringBefore('?')) {
         "/login/selectRsaModulus.do" -> json(
@@ -80,32 +76,10 @@ class FakeDhlottery(
 
     private fun ledgerItem(order: HistoryOrder) = JSONObject()
         .put("ltGdsCd", "LP72").put("ltEpsd", order.round)
-        .put("gmInfo", order.groups.joinToString(",") { "$it:${order.number}" })
+        .put("gmInfo", (1..5).joinToString(",") { "$it:${order.number}" })
         .put("ltWnResult", "미추첨").put("eltOrdrDt", "2026-12-16")
 
     private fun json(body: JSONObject) = MockResponse().setBody(body.toString())
 
     private fun enc(body: JSONObject) = json(JSONObject().put("q", Crypto720.encrypt(body.toString(), jses)))
-}
-
-/** 기기 실제 앱 저장소와 따로 쓰는 시험용 저장소. 매번 비운 채로 연다. [failCommit]이 true를 돌려주는 commit은 아무것도 쓰지 않는다. */
-fun testStore(context: Context, name: String, failCommit: () -> Boolean = { false }): SecureStore {
-    val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE).apply { edit().clear().commit() }
-    return SecureStore(context, failingCommits(prefs, failCommit))
-}
-
-private fun failingCommits(prefs: SharedPreferences, failCommit: () -> Boolean): SharedPreferences = object : SharedPreferences by prefs {
-    override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
-        val real = prefs.edit()
-        override fun putString(key: String?, value: String?) = apply { real.putString(key, value) }
-        override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { real.putStringSet(key, values) }
-        override fun putInt(key: String?, value: Int) = apply { real.putInt(key, value) }
-        override fun putLong(key: String?, value: Long) = apply { real.putLong(key, value) }
-        override fun putFloat(key: String?, value: Float) = apply { real.putFloat(key, value) }
-        override fun putBoolean(key: String?, value: Boolean) = apply { real.putBoolean(key, value) }
-        override fun remove(key: String?) = apply { real.remove(key) }
-        override fun clear() = apply { real.clear() }
-        override fun commit(): Boolean = !failCommit() && real.commit()
-        override fun apply() = real.apply()
-    }
 }

@@ -1,7 +1,6 @@
 package com.umicorp.autolotto720
 
 import android.Manifest
-import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import androidx.activity.ComponentActivity
@@ -10,7 +9,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
-import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.SecureStore
 import com.umicorp.autolotto720.dhlottery.Round720
 import com.umicorp.autolotto720.scheduler.AlarmScheduler
@@ -36,13 +34,7 @@ class BudgetNotificationTapTest {
             .grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         notifications.cancelAll()
         fake.start()
-        store = testStore(context, "budget_tap_test").apply {
-            saveCredentials("fakeuser", "fakepass")
-            setAutoEnabled(true)
-            setNumberConfig(NumberConfig720.empty().copy(setMode = true, setCount = 2).toJson())
-            setDailyBudget(5_000)
-            setWeeklyBudget(10_000)
-        }
+        store = armedStore(context, "budget_tap_test", daily = 5_000)
     }
 
     @After fun tearDown() {
@@ -54,7 +46,7 @@ class BudgetNotificationTapTest {
     @Test fun tappingTheBudgetNotificationScrollsSettingsToTheBudgetLimits() {
         runAutoPurchase(context, fake, store)
         val posted = notifications.awaitSingle()
-        assertEquals(context.getString(R.string.notifyBudgetTitle), posted.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals(context.getString(R.string.notifyBudgetTitle), posted.title)
         assertEquals(0, fake.payments)
 
         posted.notification.contentIntent.send()

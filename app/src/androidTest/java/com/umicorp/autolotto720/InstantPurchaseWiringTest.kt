@@ -4,8 +4,6 @@ import android.content.Context
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.platform.app.InstrumentationRegistry
-import com.umicorp.autolotto720.data.BudgetGuard
-import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.SecureStore
 import com.umicorp.autolotto720.dhlottery.Round720
 import com.umicorp.autolotto720.scheduler.AlarmScheduler
@@ -35,12 +33,7 @@ class InstantPurchaseWiringTest {
     @Before fun setUp() {
         assumeFalse("sales are closed now", Round720.isSalesClosed(ZonedDateTime.now(Round720.KST)))
         fake.start()
-        store = testStore(context, "instant_wiring_test") { failNextCommit.also { failNextCommit = false } }
-        store.saveCredentials("fakeuser", "fakepass")
-        store.setAutoEnabled(true)
-        store.setNumberConfig(NumberConfig720.empty().copy(setMode = true, setCount = 2).toJson())
-        store.setDailyBudget(10_000)
-        store.setWeeklyBudget(10_000)
+        store = armedStore(context, "instant_wiring_test") { failNextCommit.also { failNextCommit = false } }
         app = AppContainer(context, store, fake::session)
         runBlocking { app.ensureHydrated() }
     }
@@ -49,15 +42,6 @@ class InstantPurchaseWiringTest {
         instrumentation.runOnMainSync { viewModels.clear() }
         fake.shutdown()
         AlarmScheduler(context).cancelAll()
-    }
-
-    private fun <T> waitFor(what: String, read: () -> T?): T {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            read()?.let { return it }
-            Thread.sleep(20)
-        }
-        throw AssertionError("timed out waiting for $what")
     }
 
     @Test fun firstPurchaseWithTwoSavedSetsReportsEachSetAndGuardsTheRound() {
@@ -75,7 +59,7 @@ class InstantPurchaseWiringTest {
         assertTrue(success.guardSaved)
         assertEquals(10, success.result.tickets.size)
         assertEquals(round, app.lastPurchasedRound.value)
-        assertEquals(10_000, BudgetGuard.spentInRound(BudgetGuard.parseLedger(store.getSpendLedger()), round))
+        assertEquals(10_000, store.spentInRound(round))
     }
 
     @Test fun aPaidSetThatCannotBeRecordedTurnsAutoPurchaseOffAndStillReportsTheTickets() {
