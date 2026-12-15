@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -99,6 +100,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.graphics.Color
@@ -119,6 +121,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.umicorp.autolotto720.BuildConfig
 import com.umicorp.autolotto720.R
 import com.umicorp.autolotto720.attemptAmount
+import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.limitWarning
 import com.umicorp.autolotto720.scheduler.ExactAlarmPermission
 import com.umicorp.autolotto720.ui.appViewModel
@@ -352,19 +355,7 @@ fun SettingsScreen(
                 NotificationOffWarning(autoEnabled, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 if (autoEnabled) {
                     HorizontalDivider()
-                    ListItem(
-                        modifier = Modifier.clickable { onNavigateToNumbers() },
-                        colors = transparentListColors(),
-                        leadingContent = { SettingIcon(Icons.Rounded.ConfirmationNumber, LgGold) },
-                        headlineContent = { Text(stringResource(R.string.gamesConfigured, autoGames), fontWeight = FontWeight.Bold) },
-                        supportingContent = {
-                            Text(
-                                if (autoGames > 0) stringResource(R.string.hintChangeInNumberTab)
-                                else stringResource(R.string.hintSetupGamesInNumberTab),
-                            )
-                        },
-                        trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    )
+                    AutoGamesRow(config = numberConfig, autoGames = autoGames, onClick = onNavigateToNumbers)
                     HorizontalDivider()
                     // 구매 요일(원본 DropdownButton<int>). day: 1=월 .. 7=일.
                     val dayNames = localizedDayNames()
@@ -450,7 +441,7 @@ fun SettingsScreen(
                     trailingContent = { LimitAmount(weeklyBudget, short = budgetWarning?.round == true, warningTag = TAG_ROUND_LIMIT_WARNING) },
                 )
                 HorizontalDivider()
-                BudgetLimitNote(total = attemptAmount(numberConfig), overLimit = budgetWarning != null)
+                BudgetLimitNote(total = attemptAmount(numberConfig), overLimit = budgetWarning != null, onNavigateToNumbers = onNavigateToNumbers)
             }
             Spacer(Modifier.height(24.dp))
 
@@ -694,6 +685,30 @@ private fun SettingsSection(title: String, content: @Composable () -> Unit) {
     }
 }
 
+/** 자동 구매 행의 번호 탭 설정 요약 — 세트 모드는 세트 수, 슬롯 모드는 게임 수. */
+@Composable
+internal fun AutoGamesRow(config: NumberConfig720, autoGames: Int, onClick: () -> Unit) {
+    ListItem(
+        modifier = Modifier.clickable(onClick = onClick),
+        colors = transparentListColors(),
+        leadingContent = { SettingIcon(Icons.Rounded.ConfirmationNumber, LgGold) },
+        headlineContent = {
+            Text(
+                if (config.setMode) stringResource(R.string.setsConfigured, config.setCount)
+                else stringResource(R.string.gamesConfigured, autoGames),
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        supportingContent = {
+            Text(
+                if (autoGames > 0) stringResource(R.string.hintChangeInNumberTab)
+                else stringResource(R.string.hintSetupGamesInNumberTab),
+            )
+        },
+        trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+    )
+}
+
 internal const val TAG_DAILY_LIMIT_WARNING = "dailyLimitWarning"
 internal const val TAG_ROUND_LIMIT_WARNING = "roundLimitWarning"
 
@@ -709,26 +724,71 @@ private fun LimitAmount(won: Int, short: Boolean, warningTag: String) {
     }
 }
 
-/** 예산 한도 섹션 맨 아래 설명 — 한도의 뜻과 번호 탭에 저장된 회차당 합계. 합계가 한도를 넘으면([overLimit]) 경고 카드. */
+/**
+ * 예산 한도 섹션 맨 아래 설명 — 한도의 뜻과 번호 탭에 저장된 회차당 합계(없으면 번호 탭 안내), 번호 탭 버튼.
+ * 합계가 한도를 넘으면([overLimit]) 합계 줄이 경고 카드가 된다. 설명과 합계 줄은 화면 읽기에서 한 덩어리다.
+ */
 @Composable
-internal fun BudgetLimitNote(total: Int, overLimit: Boolean, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+internal fun BudgetLimitNote(total: Int, overLimit: Boolean, onNavigateToNumbers: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)
+            .semantics(mergeDescendants = true) {},
+    ) {
         Text(
             stringResource(R.string.budgetLimitNote),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
-        if (overLimit) {
-            WarningCard(stringResource(R.string.budgetCurrentOverLimit, formatNumber(total)))
-        } else {
-            Text(
-                if (total == 0) stringResource(R.string.budgetCurrentSettingEmpty)
-                else stringResource(R.string.budgetCurrentSetting, formatNumber(total)),
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-            )
+        SentenceWithTrailingButton(
+            sentence = {
+                if (overLimit) {
+                    WarningCard(stringResource(R.string.budgetCurrentOverLimit, formatNumber(total)))
+                } else {
+                    Text(
+                        if (total == 0) stringResource(R.string.budgetCurrentSettingEmpty)
+                        else stringResource(R.string.budgetCurrentSetting, formatNumber(total)),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            button = { NumbersTabButton(onNavigateToNumbers) },
+        )
+    }
+}
+
+/** 문장 오른쪽에 버튼을 두고, 한 줄에 함께 들어가지 않으면 버튼을 문장 아래 오른쪽으로 내린다. 문장 폭은 버튼 때문에 줄지 않는다. */
+@Composable
+private fun SentenceWithTrailingButton(sentence: @Composable () -> Unit, button: @Composable () -> Unit) {
+    Layout(contents = listOf(sentence, button)) { (sentenceMeasurables, buttonMeasurables), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val text = sentenceMeasurables.single().measure(loose)
+        val action = buttonMeasurables.single().measure(loose)
+        val width = constraints.maxWidth
+        val inline = text.width + action.width <= width
+        val height = if (inline) maxOf(text.height, action.height) else text.height + action.height
+        layout(width, height) {
+            if (inline) {
+                text.place(0, (height - text.height) / 2)
+                action.place(width - action.width, (height - action.height) / 2)
+            } else {
+                text.place(0, 0)
+                action.place(width - action.width, text.height)
+            }
         }
+    }
+}
+
+/** 번호 탭으로 가는 글자 버튼 — 화면 읽기 이름은 이동 문장(cdGoToNumbersTab). */
+@Composable
+private fun NumbersTabButton(onClick: () -> Unit) {
+    val name = stringResource(R.string.cdGoToNumbersTab)
+    TextButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = name }) {
+        Text(stringResource(R.string.buttonNumbersTab), fontWeight = FontWeight.Bold)
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
     }
 }
 
