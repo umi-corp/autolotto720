@@ -14,6 +14,7 @@ import com.umicorp.autolotto720.data.AutoRunRecord
 import com.umicorp.autolotto720.data.BudgetGuard
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.SecureStore
+import com.umicorp.autolotto720.data.SpendEntry
 import com.umicorp.autolotto720.dhlottery.AuthService
 import com.umicorp.autolotto720.dhlottery.DhlotteryException
 import com.umicorp.autolotto720.dhlottery.DhlotterySession
@@ -134,41 +135,43 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
 
                 val now = ZonedDateTime.now(Round720.KST)
 
-                // 판매마감 가드(R2 N2 — 좁은 창만): 다가오는 회차의 추첨일이 오늘이고 17:00 이후면 스킵.
-                // 19:05 추첨 후엔 다가오는 회차가 다음 주로 롤오버되므로(추첨일≠오늘) 이 가드를 통과해 정상 구매된다.
                 step = "sales_close_guard"
-                if (isSalesClosed(now)) {
-                    // Doze 지연 등으로 목 17:00 이후 실행돼 스킵 — 침묵 종료 대신 통지한다(R2 N7). 다음 주 알람은 계속 재등록.
-                    notifyAndRecord(
-                        "⚠️ AutoLotto720 자동구매 건너뜀",
-                        "판매 마감 시간(목 17:00) 이후 실행되어 이번 회차 자동구매를 건너뛰었습니다. 구매 시각 설정을 확인해주세요.",
-                        3,
-                        tab = Notifications.TAB_SETTINGS,
-                    )
-                    return
+                val gate = when (val decision = reEntry(
+                    now,
+                    scopedRound = {
+                        step = "round_guard"
+                        accountScopedRound(store.getLastPurchasedRound(), store.getLastPurchaseOwner(), userId)
+                    },
+                    pendingRaw = {
+                        step = "pending_guard"
+                        store.getPendingPurchase()
+                    },
+                )) {
+                    AutoReEntry.SalesClosed -> {
+                        // Doze 지연 등으로 목 17:00 이후 실행돼 스킵 — 침묵 종료 대신 통지한다(R2 N7). 다음 주 알람은 계속 재등록.
+                        notifyAndRecord(
+                            "⚠️ AutoLotto720 자동구매 건너뜀",
+                            "판매 마감 시간(목 17:00) 이후 실행되어 이번 회차 자동구매를 건너뛰었습니다. 구매 시각 설정을 확인해주세요.",
+                            3,
+                            tab = Notifications.TAB_SETTINGS,
+                        )
+                        return
+                    }
+                    AutoReEntry.AlreadyPurchased -> return
+                    AutoReEntry.PendingUnresolved -> {
+                        notifyAndRecord(
+                            "⚠️ AutoLotto720 확인 필요",
+                            "직전 자동구매 결과가 확인되지 않았습니다. 구매 내역을 확인해주세요.",
+                            2,
+                            tab = Notifications.TAB_HISTORY,
+                        )
+                        return
+                    }
+                    is AutoReEntry.Proceed -> decision
                 }
-
-                // 회차 멱등 가드: Worker 재실행(프로세스 킬 후 WorkManager 재스케줄)·중복 알람에도 같은 회차 재구매 방지.
-                // 계정 스코프(F4) — 다른 계정 기록이면 이 계정 기준 미구매로 보고 통과(즉시 구매와 동일 판정).
-                step = "round_guard"
-                val scopedRound = accountScopedRound(store.getLastPurchasedRound(), store.getLastPurchaseOwner(), userId)
-                if (isRoundAlreadyPurchased(now, scopedRound)) return
-
-                val round = Round720.getUpcomingDrawRound(now)   // 이후 모든 경로에 동일 회차 주입(TOCTOU 제거)
+                val round = gate.round   // 이후 모든 경로에 동일 회차 주입(TOCTOU 제거)
+                val pending = gate.pending
                 val today = LocalDate.now(Round720.KST).toEpochDay()
-
-                step = "pending_guard"
-                // 직전 자동구매 결과 불명(PENDING 잔존)이면 같은 회차 재구매 금지 — 내역 확인 유도.
-                val pending = parsePending(store.getPendingPurchase())
-                if (pending?.round == round) {
-                    notifyAndRecord(
-                        "⚠️ AutoLotto720 확인 필요",
-                        "직전 자동구매 결과가 확인되지 않았습니다. 구매 내역을 확인해주세요.",
-                        2,
-                        tab = Notifications.TAB_HISTORY,
-                    )
-                    return
-                }
 
                 step = "budget_guard"
                 // 결제 진입 전, 미결 PENDING까지 더해 일/회차 한도 검사(초과 시 미결제·미기록·미커밋).
@@ -308,6 +311,21 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
             }
         }
 
+        /** 결제 전 재진입 판단: 판매 마감 → 회차 가드(계정 스코프 회차 [scopedRound]) → PENDING 가드. */
+        internal fun reEntry(now: ZonedDateTime, scopedRound: () -> Int, pendingRaw: () -> String?): AutoReEntry {
+            // 판매마감 가드(R2 N2 — 좁은 창만): 다가오는 회차의 추첨일이 오늘이고 17:00 이후면 스킵.
+            // 19:05 추첨 후엔 다가오는 회차가 다음 주로 롤오버되므로(추첨일≠오늘) 이 가드를 통과해 정상 구매된다.
+            if (isSalesClosed(now)) return AutoReEntry.SalesClosed
+            // 회차 멱등 가드: Worker 재실행(프로세스 킬 후 WorkManager 재스케줄)·중복 알람에도 같은 회차 재구매 방지.
+            // 계정 스코프(F4) — 다른 계정 기록이면 이 계정 기준 미구매로 보고 통과(즉시 구매와 동일 판정).
+            if (isRoundAlreadyPurchased(now, scopedRound())) return AutoReEntry.AlreadyPurchased
+            val round = Round720.getUpcomingDrawRound(now)
+            // 직전 자동구매 결과 불명(PENDING 잔존)이면 같은 회차 재구매 금지 — 내역 확인 유도.
+            val pending = parsePending(pendingRaw())
+            if (pending?.round == round) return AutoReEntry.PendingUnresolved
+            return AutoReEntry.Proceed(round, pending)
+        }
+
         /** 총 시도 횟수(최초 1 + 재시도 2). 간격은 SchedulerReceivers의 backoff(15분 선형). */
         private const val MAX_ATTEMPTS = 3
 
@@ -354,6 +372,13 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
             else -> "자동 구매에 실패했습니다. 앱을 열어 상태를 확인해주세요."
         }
     }
+}
+
+sealed interface AutoReEntry {
+    data object SalesClosed : AutoReEntry
+    data object AlreadyPurchased : AutoReEntry
+    data object PendingUnresolved : AutoReEntry
+    data class Proceed(val round: Int, val pending: SpendEntry?) : AutoReEntry
 }
 
 /**
