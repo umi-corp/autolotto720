@@ -467,4 +467,6 @@
     <string name="notifyBudgetTitle">ℹ️ AutoLotto720 예산 한도</string>
     <string name="reasonBalanceLow">예치금 잔액 부족</string>
     <string name="reasonBalanceUnknown">예치금 잔액 확인 실패</string>
+    <string name="reasonInterrupted">구매 작업 중단</string>
+    <string name="reasonPrepareFailed">결제 준비 실패</string>
 </resources>

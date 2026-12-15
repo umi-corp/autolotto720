@@ -147,10 +147,18 @@ class SetResultViewTest {
         )
     }
 
-    @Test fun `interruption and a failed PENDING write before set 2 only report the remaining sets`() {
-        for (stop in listOf(SetStop.Interrupted, SetStop.PendingWriteFailed)) {
-            assertEquals(stop.toString(), SetResultView(SetResultTitle.PARTIAL, afterSet1), setResultView(stoppedAfterSet1(stop)))
-        }
+    @Test fun `interruption before set 2 gives its reason without the buy-more hint`() {
+        assertEquals(
+            SetResultView(SetResultTitle.PARTIAL, afterSet1 + Reason(SetFailReason.Interrupted)),
+            setResultView(stoppedAfterSet1(SetStop.Interrupted)),
+        )
+    }
+
+    @Test fun `a failed PENDING write before set 2 gives the payment setup reason without the buy-more hint`() {
+        assertEquals(
+            SetResultView(SetResultTitle.PARTIAL, afterSet1 + Reason(SetFailReason.PrepareFailed)),
+            setResultView(stoppedAfterSet1(SetStop.PendingWriteFailed)),
+        )
     }
 
     @Test fun `the last set paid but not recorded reads as a complete purchase`() {
@@ -230,6 +238,7 @@ class SetResultViewTest {
                         PartialSummary(round, requested = 2, bought = 1, tickets = 5),
                         full(1, "482913"),
                         NotPurchased(sets = 1),
+                        Reason(SetFailReason.Interrupted),
                     ),
                 ),
                 setResultView(result),

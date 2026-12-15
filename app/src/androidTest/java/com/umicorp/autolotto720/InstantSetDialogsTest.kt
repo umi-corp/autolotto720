@@ -183,6 +183,19 @@ class InstantSetDialogsTest {
         assertAbsent(str(R.string.setBuyMoreHint))
     }
 
+    @Test fun interruptionAndAFailedPaymentSetupShowTheirReasonWithoutTheBuyMoreHint() {
+        showResult(PurchaseResult720(ROUND, set(A), 5_000, requestedSets = 3, stop = SetStop.Interrupted))
+
+        assertShown(str(R.string.instantPartialTitle))
+        assertError(str(R.string.setFailReason, str(R.string.reasonInterrupted)))
+        assertAbsent(str(R.string.setBuyMoreHint))
+
+        state = InstantState.Success(PurchaseResult720(ROUND, set(A), 5_000, requestedSets = 3, stop = SetStop.PendingWriteFailed), setMode = true)
+
+        assertError(str(R.string.setFailReason, str(R.string.reasonPrepareFailed)))
+        assertAbsent(str(R.string.setBuyMoreHint))
+    }
+
     @Test fun setTwoUnknownNeedsCheckingWithoutTheBuyMoreHint() {
         showResult(PurchaseResult720(ROUND, set(A), 5_000, requestedSets = 3, stop = SetStop.Unknown(2, IOException("timeout"))))
 

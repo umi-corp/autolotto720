@@ -37,6 +37,10 @@ sealed interface SetFailReason {
     data object BalanceLow : SetFailReason
 
     data object BalanceUnknown : SetFailReason
+
+    data object Interrupted : SetFailReason
+
+    data object PrepareFailed : SetFailReason
 }
 
 data class SetResultView(val title: SetResultTitle, val lines: List<SetResultLine>)
@@ -57,7 +61,9 @@ fun setResultView(result: PurchaseResult720): SetResultView {
             notPurchased + SetResultLine.Reason(SetFailReason.Server(stop.cause.message ?: stop.cause.toString())) + SetResultLine.BuyMore
         SetStop.BalanceLow -> notPurchased + SetResultLine.Reason(SetFailReason.BalanceLow) + SetResultLine.BuyMore
         SetStop.BalanceUnknown -> notPurchased + SetResultLine.Reason(SetFailReason.BalanceUnknown)
-        SetStop.Interrupted, SetStop.PendingWriteFailed, SetStop.RecordFailed -> notPurchased
+        SetStop.Interrupted -> notPurchased + SetResultLine.Reason(SetFailReason.Interrupted)
+        SetStop.PendingWriteFailed -> notPurchased + SetResultLine.Reason(SetFailReason.PrepareFailed)
+        SetStop.RecordFailed -> notPurchased
         SetStop.SalesClosed -> listOf(SetResultLine.SalesClosed(remaining))
         is SetStop.Unknown -> listOf(SetResultLine.Unknown(stop.set)) + notPurchased
         is SetStop.InSetPartial -> {
@@ -102,6 +108,8 @@ fun setResultLineText(context: Context, line: SetResultLine): String = when (lin
             is SetFailReason.Server -> reason.message
             SetFailReason.BalanceLow -> context.getString(R.string.reasonBalanceLow)
             SetFailReason.BalanceUnknown -> context.getString(R.string.reasonBalanceUnknown)
+            SetFailReason.Interrupted -> context.getString(R.string.reasonInterrupted)
+            SetFailReason.PrepareFailed -> context.getString(R.string.reasonPrepareFailed)
         },
     )
     SetResultLine.BuyMore -> context.getString(R.string.setBuyMoreHint)

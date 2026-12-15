@@ -459,4 +459,6 @@
     <string name="notifyBudgetTitle">ℹ️ AutoLotto720 budget limit</string>
     <string name="reasonBalanceLow">Low deposit balance</string>
     <string name="reasonBalanceUnknown">Unknown deposit balance</string>
+    <string name="reasonInterrupted">Purchase interrupted</string>
+    <string name="reasonPrepareFailed">Payment setup failed</string>
 </resources>

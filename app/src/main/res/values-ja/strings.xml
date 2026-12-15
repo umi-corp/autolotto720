@@ -459,4 +459,6 @@
     <string name="notifyBudgetTitle">ℹ️ AutoLotto720 予算上限</string>
     <string name="reasonBalanceLow">預り金の残高不足</string>
     <string name="reasonBalanceUnknown">預り金の残高確認失敗</string>
+    <string name="reasonInterrupted">購入処理の中断</string>
+    <string name="reasonPrepareFailed">決済準備の失敗</string>
 </resources>

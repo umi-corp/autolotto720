@@ -73,6 +73,8 @@ class MultiSetStringsTest {
         "notifyBudgetTitle" to "",
         "reasonBalanceLow" to "",
         "reasonBalanceUnknown" to "",
+        "reasonInterrupted" to "",
+        "reasonPrepareFailed" to "",
     )
 
     @Test
