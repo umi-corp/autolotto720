@@ -177,7 +177,7 @@ private val DigitsSaver: Saver<SnapshotStateList<Int?>, ArrayList<Int>> = Saver(
  * 다이얼로그(원탭 결제 금지)·판매시간/회차 게이트·구매 Mutex를 거친다(645 docs/DESIGN-instant-purchase.md 포트).
  */
 @Composable
-fun PurchaseSetupScreen(modifier: Modifier = Modifier, onOpenBudgetSettings: () -> Unit = {}) {
+fun PurchaseSetupScreen(modifier: Modifier = Modifier, visible: Boolean = true, onOpenBudgetSettings: () -> Unit = {}) {
     val vm: PurchaseSetupViewModel = appViewModel()
     val config by vm.config.collectAsState()
     val hydrated by vm.hydrated.collectAsState()
@@ -210,6 +210,10 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier, onOpenBudgetSettings: () 
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val view = LocalView.current  // 확정 시 TalkBack 전체 리드백(§5-4 F14)
+
+    LaunchedEffect(visible) {
+        if (!visible) snackbar.currentSnackbarData?.takeIf { it.visuals.actionLabel == context.getString(R.string.buttonBudgetSettings) }?.dismiss()
+    }
 
     var rollingAllAuto by remember { mutableStateOf(false) }
     var showAllAutoDialog by remember { mutableStateOf(false) }

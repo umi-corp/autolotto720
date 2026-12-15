@@ -204,6 +204,7 @@ fun AppShell(pendingTab: MutableStateFlow<String?>? = null) {
                 )
                 1 -> PurchaseSetupScreen(
                     modifier = screenModifier,
+                    visible = pagerState.currentPage == 1,
                     onOpenBudgetSettings = {
                         budgetFocusRequest++
                         scope.launch { pagerState.animateScrollToPage(3) }

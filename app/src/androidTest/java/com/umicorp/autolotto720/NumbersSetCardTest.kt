@@ -36,6 +36,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.umicorp.autolotto720.data.Slot720
+import com.umicorp.autolotto720.ui.AppShell
 import com.umicorp.autolotto720.ui.screen.LimitWarningCard
 import com.umicorp.autolotto720.ui.screen.PurchaseSetupScreen
 import com.umicorp.autolotto720.ui.screen.SetCountCard
@@ -116,6 +117,26 @@ class NumbersSetCardTest {
         screen.onNode(hasText(str(R.string.buttonBudgetSettings)) and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)))
             .performClick()
         screen.waitUntil(5_000) { opened == 1 }
+    }
+
+    @Test fun overLimitSaveNoticeIsGoneWhenTheUserComesBackFromSettings() {
+        device.arrange(setMode = true, setCount = 2, daily = 5_000, round = 5_000)
+        screen.setContent { AppShell() }
+        val numbersTab = hasText(str(R.string.nav_numbers)) and hasClickAction()
+        val overLimit = hasText(str(R.string.snackbarSaveSetsOverLimit, 2))
+
+        screen.onNode(numbersTab).performClick()
+        screen.onNodeWithText(str(R.string.buttonSaveDone)).performClick()
+        screen.waitUntil(5_000) { screen.onAllNodes(overLimit).fetchSemanticsNodes().isNotEmpty() }
+        screen.onNode(
+            hasText(str(R.string.buttonBudgetSettings)) and hasClickAction() and
+                !hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)),
+        ).performClick()
+        screen.waitUntil(5_000) { runCatching { screen.onNode(hasText(str(R.string.budgetDailyLabel)) and hasClickAction()).assertIsDisplayed() }.isSuccess }
+        screen.onNode(numbersTab).performClick()
+
+        screen.onNodeWithText(str(R.string.buttonSaveDone)).assertIsDisplayed()
+        screen.onNode(overLimit).assertDoesNotExist()
     }
 
     @Test fun slotModeSavingOverTheLimitOffersBudgetSettings() {
