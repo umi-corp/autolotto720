@@ -128,6 +128,18 @@ fun AppRoot(pendingTab: MutableStateFlow<String?>? = null) {
 
 private data class TabItem(val labelRes: Int, val icon: ImageVector)
 
+/** 알림 탭 진입 대상 — 이동할 페이지와 설정 화면에 보낼 신호(충전 기록 시트·예산 한도 섹션). */
+internal enum class NotificationTarget(val page: Int) { History(2), Settings(3), ChargeHistory(3), Budget(3) }
+
+/** [Notifications.EXTRA_TAB] 값 → 진입 대상. 모르는 값은 null(현재 탭 유지). */
+internal fun notificationTarget(tab: String?): NotificationTarget? = when (tab) {
+    Notifications.TAB_HISTORY -> NotificationTarget.History
+    Notifications.TAB_SETTINGS -> NotificationTarget.Settings
+    Notifications.TAB_CHARGE_HISTORY -> NotificationTarget.ChargeHistory
+    Notifications.TAB_BUDGET -> NotificationTarget.Budget
+    else -> null
+}
+
 /**
  * 메인 셸: M3 NavigationBar 4탭. Slice 5b에서 본문을 실제 화면으로 교체.
  * 알림 권한(POST_NOTIFICATIONS, API33+)은 셸 진입 시 요청(원본 home initState 타이밍).
@@ -150,16 +162,14 @@ fun AppShell(pendingTab: MutableStateFlow<String?>? = null) {
     // 알림 탭 진입: 지정 탭으로 즉시 이동 후 소비 — cold(스플래시 뒤)/warm(onNewIntent) 공용.
     LaunchedEffect(pendingTab) {
         pendingTab?.collect { tab ->
-            val page = when (tab) {
-                Notifications.TAB_HISTORY -> 2
-                Notifications.TAB_SETTINGS, Notifications.TAB_CHARGE_HISTORY -> 3
-                else -> null
+            val target = notificationTarget(tab) ?: return@collect
+            when (target) {
+                NotificationTarget.ChargeHistory -> chargeHistoryRequest++
+                NotificationTarget.Budget -> budgetFocusRequest++
+                NotificationTarget.History, NotificationTarget.Settings -> Unit
             }
-            if (page != null) {
-                if (tab == Notifications.TAB_CHARGE_HISTORY) chargeHistoryRequest++
-                pagerState.scrollToPage(page)
-                pendingTab.value = null
-            }
+            pagerState.scrollToPage(target.page)
+            pendingTab.value = null
         }
     }
 

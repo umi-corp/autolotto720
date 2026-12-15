@@ -212,7 +212,7 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 val overrun = BudgetGuard.overrun(ledger, today, round, attempt, store.getDailyBudget(), store.getWeeklyBudget(), pending)
                 if (overrun != null) {
                     val c = texts()
-                    notifyAndRecord(c.getString(R.string.notifyBudgetTitle), budgetBody(c, round, attempt, overrun), 2, tab = Notifications.TAB_SETTINGS)
+                    notifyAndRecord(c.getString(R.string.notifyBudgetTitle), budgetBody(c, round, attempt, overrun), 2, tab = Notifications.TAB_BUDGET)
                     return
                 }
 

@@ -42,6 +42,9 @@ object Notifications {
     /** 설정 탭으로 가서 충전 기록 시트를 연다(자동 충전 알림). */
     const val TAB_CHARGE_HISTORY = "charge_history"
 
+    /** 설정 탭으로 가서 예산 한도 섹션까지 스크롤한다(예약 구매 예산 초과 알림). */
+    const val TAB_BUDGET = "budget"
+
     /**
      * 알림 표시. 본문이 여러 줄이므로 BigTextStyle로 전체 노출(원본 flutter_local_notifications가
      * 멀티라인 body를 그대로 보여준 동작과 동등).
