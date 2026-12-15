@@ -135,6 +135,14 @@ class SetPurchaseDriverTest {
         assertEquals(5000, extraAttemptAmount(extraSet = true, autoGames = 5))
     }
 
+    @Test fun `set count outside 1 to 5 is refused before anything is written or sent`() = runBlocking {
+        for (bad in listOf(0, 6)) {
+            assertTrue("count=$bad", runCatching { buy(bad) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        assertEquals(0, server.requestCount)
+        assertTrue(disk.isEmpty())
+    }
+
     // ---------- 세트 1 실패는 지금과 같은 예외로 ----------
 
     @Test fun `set 1 rejected before payment throws the original exception and records nothing`() = runBlocking {

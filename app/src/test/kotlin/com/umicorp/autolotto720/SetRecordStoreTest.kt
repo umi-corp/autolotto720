@@ -13,7 +13,8 @@ class SetRecordStoreTest {
 
     private val disk = HashMap<String, Any?>()
     private var commitOk = true
-    private fun open() = mapStore(disk) { commitOk }
+    private var commits = 0
+    private fun open() = mapStore(disk) { commits++; commitOk }
 
     private val progress = SetProgress(325, "umi", sets = 2, done = 1, numbers = listOf("574067")).toJson()
 
@@ -22,7 +23,9 @@ class SetRecordStoreTest {
         store.recordSpend(324, 100, 5000)
         store.setPendingPurchase(pendingJson(325, 101, 5000, owner = "umi"))
 
+        commits = 0
         assertTrue(store.recordSet(325, "umi", 101, 5000, pending = null, progress = progress))
+        assertEquals(1, commits)
 
         val reopened = open()
         assertEquals(325, reopened.getLastPurchasedRound())
@@ -37,7 +40,9 @@ class SetRecordStoreTest {
         store.setPendingPurchase(pendingJson(325, 101, 5000, owner = "umi"))
         val after = pendingJson(325, 101, 5000, ledgerOk = true, owner = "umi")
 
+        commits = 0
         assertTrue(store.recordSet(325, "umi", 101, 5000, pending = after, progress = null))
+        assertEquals(1, commits)
 
         val reopened = open()
         assertEquals(after, reopened.getPendingPurchase())
