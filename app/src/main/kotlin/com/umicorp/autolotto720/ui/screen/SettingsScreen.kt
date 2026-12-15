@@ -426,19 +426,19 @@ fun SettingsScreen(
             Spacer(Modifier.onPlaced { budgetSectionTop = it.positionInParent().y.roundToInt() })
             SettingsSection(stringResource(R.string.sectionBudget)) {
                 ListItem(
-                    modifier = Modifier.budgetPulse(budgetWarning?.daily == true).clickable { showDailyBudget = true },
+                    modifier = Modifier.budgetPulse(budgetWarning?.overDaily == true).clickable { showDailyBudget = true },
                     colors = transparentListColors(),
                     leadingContent = { SettingIcon(Icons.Rounded.AccountBalanceWallet, LgGreen) },
                     headlineContent = { Text(stringResource(R.string.budgetDailyLabel), fontWeight = FontWeight.Bold) },
-                    trailingContent = { LimitAmount(dailyBudget, short = budgetWarning?.daily == true, warningTag = TAG_DAILY_LIMIT_WARNING) },
+                    trailingContent = { LimitAmount(dailyBudget, short = budgetWarning?.overDaily == true, warningTag = TAG_DAILY_LIMIT_WARNING) },
                 )
                 HorizontalDivider()
                 ListItem(
-                    modifier = Modifier.budgetPulse(budgetWarning?.round == true).clickable { showWeeklyBudget = true },
+                    modifier = Modifier.budgetPulse(budgetWarning?.overRound == true).clickable { showWeeklyBudget = true },
                     colors = transparentListColors(),
                     leadingContent = { SettingIcon(Icons.Rounded.AccountBalanceWallet, LgAmber) },
                     headlineContent = { Text(stringResource(R.string.budgetWeeklyLabel), fontWeight = FontWeight.Bold) },
-                    trailingContent = { LimitAmount(weeklyBudget, short = budgetWarning?.round == true, warningTag = TAG_ROUND_LIMIT_WARNING) },
+                    trailingContent = { LimitAmount(weeklyBudget, short = budgetWarning?.overRound == true, warningTag = TAG_ROUND_LIMIT_WARNING) },
                 )
                 HorizontalDivider()
                 BudgetLimitNote(total = numbersTotal, overLimit = budgetWarning != null, onNavigateToNumbers = onNavigateToNumbers)

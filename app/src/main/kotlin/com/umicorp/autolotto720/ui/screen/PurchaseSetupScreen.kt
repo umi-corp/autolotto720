@@ -123,7 +123,7 @@ import com.umicorp.autolotto720.TICKETS_PER_SET
 import com.umicorp.autolotto720.attemptAmount
 import com.umicorp.autolotto720.classifyPurchaseFailure
 import com.umicorp.autolotto720.data.FallbackPolicy
-import com.umicorp.autolotto720.data.LimitWarning
+import com.umicorp.autolotto720.data.BudgetOverrun
 import com.umicorp.autolotto720.data.limitWarning
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.Slot720
@@ -941,9 +941,9 @@ internal fun LimitWarningCard(
     modifier: Modifier = Modifier,
 ) {
     val text = when (limitWarning(total, dailyLimit, roundLimit) ?: return) {
-        LimitWarning.Daily -> stringResource(R.string.setLimitWarnDaily, formatNumber(total), formatNumber(dailyLimit))
-        LimitWarning.Round -> stringResource(R.string.setLimitWarnRound, formatNumber(total), formatNumber(roundLimit))
-        LimitWarning.Both ->
+        is BudgetOverrun.Daily -> stringResource(R.string.setLimitWarnDaily, formatNumber(total), formatNumber(dailyLimit))
+        is BudgetOverrun.Round -> stringResource(R.string.setLimitWarnRound, formatNumber(total), formatNumber(roundLimit))
+        is BudgetOverrun.Both ->
             stringResource(R.string.setLimitWarnBoth, formatNumber(total), formatNumber(dailyLimit), formatNumber(roundLimit))
     }
     WarningCard(text, modifier, actionLabel = stringResource(R.string.buttonBudgetSettings), onAction = onOpenBudgetSettings)

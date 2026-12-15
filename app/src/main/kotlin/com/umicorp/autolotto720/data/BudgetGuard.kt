@@ -8,10 +8,20 @@ data class SpendEntry(val round: Int, val epochDay: Long, val amount: Int)
 
 /** 시도 금액이 넘은 한도와 그 남은 한도(한도 − 쓴 금액 − 미결 PENDING, 0 미만은 0). */
 sealed interface BudgetOverrun {
+    val overDaily: Boolean get() = this !is Round
+    val overRound: Boolean get() = this !is Daily
+
     data class Daily(val remaining: Int) : BudgetOverrun
     data class Round(val remaining: Int) : BudgetOverrun
     data class Both(val daily: Int, val round: Int) : BudgetOverrun
 }
+
+/**
+ * 회차당 합계를 저장된 예산 한도와 비교한다(남은 한도가 아니라 설정값). 넘는 한도가 없으면 null.
+ * [roundLimit]은 회차 예산 한도(저장 키는 weekly).
+ */
+fun limitWarning(total: Int, dailyLimit: Int, roundLimit: Int): BudgetOverrun? =
+    BudgetGuard.overrun(emptyList(), today = 0, round = 0, attempt = total, daily = dailyLimit, weekly = roundLimit)
 
 /**
  * 예산 가드(순수) — 일/회차(주간) 시도 금액 합산으로 결제 진입을 허용/차단한다.
