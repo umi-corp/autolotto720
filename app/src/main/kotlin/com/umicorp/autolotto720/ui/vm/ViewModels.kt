@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.umicorp.autolotto720.AppContainer
 import com.umicorp.autolotto720.BudgetExceededException
+import com.umicorp.autolotto720.instantSetCount
 import com.umicorp.autolotto720.data.AutoRunRecord
 import com.umicorp.autolotto720.data.FallbackPolicy
 import com.umicorp.autolotto720.data.Ledger
@@ -192,12 +193,11 @@ class PurchaseSetupViewModel(private val container: AppContainer) : ViewModel() 
             runCatching { container.refreshLastPurchasedRound() }
                 .onFailure { if (it is CancellationException) throw it }
             val round = Round720.getUpcomingDrawRound()
+            val saved = container.numberConfig.value
             if (container.lastPurchasedRound.value >= round) {
-                val saved = container.numberConfig.value
                 advanceFromIdle(InstantState.PickingExtra(round, saved.setMode, saved.setCount))
                 return@launch
             }
-            val saved = container.numberConfig.value
             advanceFromIdle(
                 if (saved.gameCount == 0) InstantState.NeedsSetup
                 else InstantState.ConfirmingFirst(round, saved),
@@ -217,25 +217,19 @@ class PurchaseSetupViewModel(private val container: AppContainer) : ViewModel() 
     /** 첫 구매 확정 — 탭 시점 저장 설정 스냅샷 그대로 실행. 최종 회차·가드 재판정은 컨테이너 Mutex 안. */
     fun confirmFirst() {
         val s = _instantState.value as? InstantState.ConfirmingFirst ?: return
-        launchPurchase(setMode = s.config.setMode) { onSetStart ->
-            container.instantPurchase(extra = false, expectedRound = s.round, autoGames = 0, config = s.config, onSetStart = onSetStart)
-        }
+        launchPurchase(s.round, extra = false, config = s.config)
     }
 
     /** 추가 구매 확정 — 완전자동(조·번호 자동) [games]게임. 가드로 막지 않음(서버 한도 위임), 회차만 대조. */
     fun confirmExtra(games: Int) {
         val s = _instantState.value as? InstantState.PickingExtra ?: return
-        launchPurchase(setMode = false) {
-            container.instantPurchase(extra = true, expectedRound = s.round, autoGames = games, config = null, extraSet = false)
-        }
+        launchPurchase(s.round, extra = true, autoGames = games)
     }
 
     /** 추가 구매 확정 — 모든조 세트(5조 동일 새 자동번호 1매씩, ₩5,000). 저장 세트 모드일 때만 노출. */
     fun confirmExtraSet() {
         val s = _instantState.value as? InstantState.PickingExtra ?: return
-        launchPurchase(setMode = true) { onSetStart ->
-            container.instantPurchase(extra = true, expectedRound = s.round, autoGames = 0, config = null, extraSet = true, onSetStart = onSetStart)
-        }
+        launchPurchase(s.round, extra = true, extraSet = true)
     }
 
     fun dismissInstant() {
@@ -243,19 +237,19 @@ class PurchaseSetupViewModel(private val container: AppContainer) : ViewModel() 
         _instantState.value = InstantState.Idle
     }
 
-    private fun launchPurchase(setMode: Boolean, block: suspend (onSetStart: (Int, Int) -> Unit) -> PurchaseResult720?) {
+    private fun launchPurchase(round: Int, extra: Boolean, autoGames: Int = 0, config: NumberConfig720? = null, extraSet: Boolean = false) {
         if (_instantState.value is InstantState.InProgress) return  // 중복 확정 no-op
         if (!isSaleOpenNow()) {                                     // 확정 시점 판매시간 재검증
             _instantState.value = InstantState.SaleClosed
             return
         }
         _instantState.value = InstantState.InProgress()
-        val onSetStart = { set: Int, sets: Int ->
-            _instantState.update { if (it is InstantState.InProgress) InstantState.InProgress(set, sets) else it }
-        }
+        val setMode = instantSetCount(extra, extraSet, config) != null
         viewModelScope.launch {
             _instantState.value = try {
-                val r = block(onSetStart)
+                val r = container.instantPurchase(extra = extra, expectedRound = round, autoGames = autoGames, config = config, extraSet = extraSet) { set, sets ->
+                    _instantState.update { if (it is InstantState.InProgress) InstantState.InProgress(set, sets) else it }
+                }
                 if (r == null) InstantState.AlreadyPurchased else InstantState.Success(r, setMode = setMode)
             } catch (e: AppContainer.PurchaseRecordFailedException) {
                 InstantState.Success(e.result, guardSaved = false, setMode = setMode)   // 결제 성공·로컬 가드 저장 실패(예약 자동구매 중단)

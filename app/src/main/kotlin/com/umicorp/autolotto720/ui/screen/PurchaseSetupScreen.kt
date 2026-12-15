@@ -110,13 +110,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.umicorp.autolotto720.PurchaseFailure
@@ -1373,12 +1369,8 @@ internal fun InstantPurchaseDialogs(
                 if (state.config.setMode) {
                     // 세트 확정도 슬롯 모드처럼 회차를 표시 — "expectedRound=사용자가 본 회차" 계약 유지.
                     val sets = state.config.setCount
-                    Text(
-                        boldLine(
-                            stringResource(R.string.instantConfirmSetBody, state.round, sets, sets * 5, formatNumber(attemptAmount(state.config))),
-                            line = 1,
-                        ),
-                    )
+                    val body = stringResource(R.string.instantConfirmSetBody, state.round, sets, sets * 5, formatNumber(attemptAmount(state.config)))
+                    Text(boldPart(body, body.lines().getOrElse(1) { "" }))
                 } else {
                     Text(
                         stringResource(
@@ -1574,18 +1566,10 @@ internal fun InstantPurchaseDialogs(
     }
 }
 
-/** [text]의 [line]번째 줄(0부터)만 굵게 한다. */
-private fun boldLine(text: String, line: Int): AnnotatedString = buildAnnotatedString {
-    text.split("\n").forEachIndexed { i, part ->
-        if (i > 0) append("\n")
-        if (i == line) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(part) } else append(part)
-    }
-}
-
 /** 세트 모드 결과 창. 내역으로 확증한 결과는 기존 "구매 확인됨" 제목과 안내를 쓴다. */
 @Composable
 private fun SetResultDialog(state: InstantState.Success, onDismiss: () -> Unit) {
-    val view = instantSetResultView(state.result)
+    val view = remember(state.result) { instantSetResultView(state.result) }
     val title = when {
         state.result.confirmedByHistory -> R.string.instantSuccessTitleFromHistory
         view.title == SetResultTitle.DONE -> R.string.instantSuccessTitle

@@ -577,7 +577,8 @@ class AppContainer(context: Context) {
             val today = java.time.LocalDate.now(Round720.KST).toEpochDay()
             val ledger = BudgetGuard.parseLedger(store.getSpendLedger())
             val attempt = instantAttempt(
-                extra, extraSet, autoGames, config, ledger, today, round, store.getDailyBudget(), store.getWeeklyBudget(), pending,
+                extra = extra, extraSet = extraSet, autoGames = autoGames, config = config, ledger = ledger, today = today,
+                round = round, daily = store.getDailyBudget(), weekly = store.getWeeklyBudget(), pending = pending,
             )
 
             // 위 PENDING 블록은 throw나 return으로만 빠져나가므로 여기 도달했다면 아직 로그인 전이다.
@@ -611,14 +612,8 @@ class AppContainer(context: Context) {
             }
 
             val r = try {
-                // 추가 구매: 세트면 모든조 세트(SA·새 자동번호 5매), 아니면 완전자동 N게임 — 둘 다 저장 수동번호 미사용(중복 구매 방지).
-                // round 주입(TOCTOU 제거). 세트 config는 setMode만 보므로 빈 config에 플래그만 세운다(purchaseSet은 슬롯 무시).
-                if (extra) {
-                    if (extraSet) svc.purchase(NumberConfig720.empty().copy(setMode = true), round = round)
-                    else svc.purchase(games = autoGames, round = round)
-                } else {
-                    svc.purchase(cfg!!, round = round)
-                }
+                // 추가 구매: 완전자동 N게임 — 저장 수동번호 미사용(중복 구매 방지). round 주입(TOCTOU 제거).
+                if (extra) svc.purchase(games = autoGames, round = round) else svc.purchase(cfg!!, round = round)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e             // 취소는 재래핑 금지(구조적 동시성, F1)
                 // 720 서비스는 결과 불명도 DhlotteryException으로 던진다 — 오분류는 중복 결제 위험(F14로 분리).

@@ -45,13 +45,19 @@ class InstantSetPurchaseTest {
     private fun spentInRound() = BudgetGuard.spentInRound(BudgetGuard.parseLedger(store.getSpendLedger()), round)
 
     /** [replies]의 k번째가 세트 k의 결제 결과다(예외면 던진다). [seen]은 즉시 대조가 읽는 서버 내역. */
-    private fun buy(sets: Int, replies: List<() -> PurchaseResult720>, seen: List<Ticket720> = emptyList()): PurchaseResult720 = runBlocking {
+    private fun buy(
+        sets: Int,
+        replies: List<() -> PurchaseResult720>,
+        seen: List<Ticket720> = emptyList(),
+        onSetStart: (Int, Int) -> Unit = { _, _ -> },
+    ): PurchaseResult720 = runBlocking {
         instantBuySets(
             sets = sets, round = round, epochDay = today, owner = owner, store = store,
             ledgerSnapshot = BudgetGuard.parseLedger(store.getSpendLedger()), clock = clock,
             purchase = { _, _ -> replies[payments++]() },
             balance = { 50_000 },
             history = { historyReads++; seen },
+            onSetStart = onSetStart,
         )
     }
 
@@ -198,13 +204,7 @@ class InstantSetPurchaseTest {
     @Test fun `progress is reported at the start of every set`() {
         val started = mutableListOf<Pair<Int, Int>>()
 
-        runBlocking {
-            instantBuySets(
-                sets = 2, round = round, epochDay = today, owner = owner, store = store, ledgerSnapshot = emptyList(), clock = clock,
-                purchase = { _, _ -> paid(listOf("574067", "012345")[payments++]) }, balance = { 50_000 }, history = { emptyList() },
-                onSetStart = { set, sets -> started += set to sets },
-            )
-        }
+        buy(2, listOf({ paid("574067") }, { paid("012345") }), onSetStart = { set, sets -> started += set to sets })
 
         assertEquals(listOf(1 to 2, 2 to 2), started)
     }

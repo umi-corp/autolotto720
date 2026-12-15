@@ -66,18 +66,22 @@ class InstantSetDialogsTest {
     private var dismissed = 0
     private var budgetSettingsOpened = 0
     private var errorColor = Color.Unspecified
+    private var state by mutableStateOf<InstantState>(InstantState.Idle)
 
-    private fun show(state: InstantState) = screen.setContent {
-        AutoLotto720Theme {
-            errorColor = MaterialTheme.colorScheme.error
-            InstantPurchaseDialogs(
-                state = state,
-                onConfirmFirst = { confirmedFirst++ },
-                onConfirmExtra = {},
-                onConfirmExtraSet = { confirmedExtraSet++ },
-                onDismiss = { dismissed++ },
-                onOpenBudgetSettings = { budgetSettingsOpened++ },
-            )
+    private fun show(initial: InstantState) {
+        state = initial
+        screen.setContent {
+            AutoLotto720Theme {
+                errorColor = MaterialTheme.colorScheme.error
+                InstantPurchaseDialogs(
+                    state = state,
+                    onConfirmFirst = { confirmedFirst++ },
+                    onConfirmExtra = {},
+                    onConfirmExtraSet = { confirmedExtraSet++ },
+                    onDismiss = { dismissed++ },
+                    onOpenBudgetSettings = { budgetSettingsOpened++ },
+                )
+            }
         }
     }
 
@@ -92,11 +96,10 @@ class InstantSetDialogsTest {
 
     private fun assertAbsent(text: String) = screen.onNodeWithText(text).assertDoesNotExist()
 
-    private fun textColor(text: String): Color {
-        val layout = mutableListOf<TextLayoutResult>()
-        screen.onNodeWithText(text).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layout)
-        return layout.single().layoutInput.style.color
-    }
+    private fun layoutOf(node: SemanticsNode): TextLayoutResult =
+        mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
+
+    private fun textColor(text: String): Color = layoutOf(screen.onNodeWithText(text).fetchSemanticsNode()).layoutInput.style.color
 
     private fun assertError(text: String) {
         assertShown(text)
@@ -122,12 +125,7 @@ class InstantSetDialogsTest {
     }
 
     @Test fun extraSetConfirmAddsTheOneSetNoteOnlyWhenTwoOrMoreSetsAreSaved() {
-        var state by mutableStateOf<InstantState>(InstantState.PickingExtra(ROUND, setMode = true, setCount = 3))
-        screen.setContent {
-            AutoLotto720Theme {
-                InstantPurchaseDialogs(state, {}, {}, { confirmedExtraSet++ }, {}, {})
-            }
-        }
+        show(InstantState.PickingExtra(ROUND, setMode = true, setCount = 3))
 
         assertShown(str(R.string.setModeConfirm, ROUND))
         assertShown(str(R.string.extraPickSetNote))
@@ -140,8 +138,7 @@ class InstantSetDialogsTest {
     }
 
     @Test fun progressShowsTheSetNumberOnlyForTwoOrMoreSets() {
-        var state by mutableStateOf<InstantState>(InstantState.InProgress(set = 2, sets = 3))
-        screen.setContent { AutoLotto720Theme { InstantPurchaseDialogs(state, {}, {}, {}, {}, {}) } }
+        show(InstantState.InProgress(set = 2, sets = 3))
 
         assertShown(str(R.string.instantSetProgress, 2, 3))
 
@@ -288,9 +285,7 @@ class InstantSetDialogsTest {
         ).fetchSemanticsNodes()
         assertTrue("no text under $tag", texts.isNotEmpty())
         texts.forEach { node ->
-            val layout = mutableListOf<TextLayoutResult>()
-            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layout)
-            val r = layout.single()
+            val r = layoutOf(node)
             val name = node.config.getOrNull(SemanticsProperties.Text)
             if (name?.singleOrNull()?.text !in ballDigits) {
                 assertFalse("$name truncated at $at", r.didOverflowHeight || r.isLineEllipsized(r.lineCount - 1))
