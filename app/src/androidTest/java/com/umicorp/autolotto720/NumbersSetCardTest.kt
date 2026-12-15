@@ -1,9 +1,11 @@
 package com.umicorp.autolotto720
 
+import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -12,7 +14,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -22,6 +28,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -55,6 +62,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import java.util.Locale
+
+private val APP_PILL_NAV = 101.dp
+private val SYSTEM_NAV_INSET = 24.dp  // 테스트 에뮬레이터 실측 navigationBars inset(63px @ 420dpi)
+private val BOTTOM_NAV_HEIGHT = APP_PILL_NAV + SYSTEM_NAV_INSET
 
 class NumbersSetCardTest {
     @get:Rule val screen = createAndroidComposeRule<ComponentActivity>()
@@ -103,6 +115,23 @@ class NumbersSetCardTest {
         screen.onNodeWithText(str(R.string.setLimitWarnBoth, "10,000", "5,000", "5,000")).assertIsDisplayed()
         screen.onNodeWithText(str(R.string.buttonSaveSets, 2)).assertIsDisplayed()
         screen.onNodeWithText(str(R.string.buttonSaveDone)).assertDoesNotExist()
+    }
+
+    @Test fun koreanWarningAndSaveButtonShareTheFirstScreenAboveTheBottomNav() {
+        arrange(setMode = true, setCount = 2, daily = 5_000, round = 5_000)
+        val ko = activity.createConfigurationContext(
+            Configuration(activity.resources.configuration).apply { setLocale(Locale.KOREAN) },
+        )
+        screen.setContent {
+            CompositionLocalProvider(
+                LocalContext provides ko,
+                LocalConfiguration provides ko.resources.configuration,
+                LocalResources provides ko.resources,
+            ) { PurchaseSetupScreen(Modifier.padding(bottom = BOTTOM_NAV_HEIGHT)) }
+        }
+
+        assertFullyVisible(hasText(ko.getString(R.string.setLimitWarnBoth, "10,000", "5,000", "5,000")))
+        assertFullyVisible(hasText(ko.getString(R.string.buttonSaveDone)) and hasClickAction())
     }
 
     @Test fun savingOverTheLimitOffersBudgetSettings() {
@@ -187,15 +216,18 @@ class NumbersSetCardTest {
                 }
             }
         }
+        val warningHeights = mutableListOf<Float>()
         for (scale in listOf(1f, 1.3f, 2f)) {
             fontScale = scale
             screen.waitForIdle()
+            warningHeights += screen.onNodeWithTag("warningCard").fetchSemanticsNode().size.height.toFloat()
             assertTextFits("setCard", scale)
             assertTextFits("warningCard", scale)
             screen.onAllNodes(isSelectable() and hasAnyAncestor(hasTestTag("setCard")), useUnmergedTree = true)
                 .fetchSemanticsNodes().also { assertEquals(5, it.size) }
                 .forEach { chip -> chip.children.forEach { assertInside(it, chip, scale) } }
         }
+        assertEquals("warning card grows with the font: $warningHeights", warningHeights.sorted().distinct(), warningHeights)
     }
 
     @Test fun budgetFocusRequestScrollsSettingsToTheBudgetSection() {
@@ -212,7 +244,41 @@ class NumbersSetCardTest {
         screen.waitUntil(5_000) { visible() }
     }
 
+    @Test fun budgetFocusPulsesOnlyTheLimitBelowTheSavedTotal() {
+        arrange(setMode = true, setCount = 2, daily = 5_000, round = 10_000)
+        var request by mutableIntStateOf(0)
+        screen.setContent {
+            Box(Modifier.height(400.dp)) { SettingsScreen(budgetFocusRequest = request, onNavigateToNumbers = {}) }
+        }
+        screen.mainClock.autoAdvance = false
+        request++
+        val dailyRow = hasText(str(R.string.budgetDailyLabel)) and hasClickAction()
+        val roundRow = hasText(str(R.string.budgetWeeklyLabel)) and hasClickAction()
+        val samples = (1..60).mapNotNull {
+            screen.mainClock.advanceTimeBy(50)
+            if (fullyVisible(dailyRow) && fullyVisible(roundRow)) edgePixel(dailyRow) to edgePixel(roundRow) else null
+        }
+        assertTrue("rows never came into view", samples.size > 10)
+        val roundColors = samples.map { it.second }.distinct()
+        assertEquals("per-draw limit 10,000 covers the total and must not pulse", 1, roundColors.size)
+        assertTrue("daily limit 5,000 is below the total and must pulse", samples.any { it.first != it.second })
+        assertEquals("pulse runs once and ends", samples.last().second, samples.last().first)
+    }
+
     private fun bounds(node: SemanticsNode) = Rect(node.positionInRoot, node.size.toSize())
+
+    private fun fullyVisible(matcher: SemanticsMatcher): Boolean =
+        screen.onNode(matcher).fetchSemanticsNode().let { it.boundsInRoot.height >= it.size.height - 1 }
+
+    private fun assertFullyVisible(matcher: SemanticsMatcher) {
+        val node = screen.onNode(matcher).fetchSemanticsNode()
+        assertEquals("${node.config.getOrNull(SemanticsProperties.Text)} clipped", node.size.height.toFloat(), node.boundsInRoot.height, 1f)
+    }
+
+    private fun edgePixel(row: SemanticsMatcher): Int {
+        val image = screen.onNode(row).captureToImage().asAndroidBitmap()
+        return image.getPixel(image.width - 3, image.height / 2)
+    }
 
     private fun assertInside(inner: SemanticsNode, outer: SemanticsNode, scale: Float) {
         val i = bounds(inner)

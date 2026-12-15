@@ -808,7 +808,7 @@ private fun SlotTabs(committed: List<Slot720>, currentSlot: Int, onSelect: (Int)
 /** 조 선택 칩 [자동][1][2][3][4][5]. 선택 시 primaryContainer 틴트. */
 @Composable
 private fun GroupSelector(groupSel: Int, enabled: Boolean, onSelect: (Int) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().selectableGroup()) {
         GroupChip(
             label = stringResource(R.string.groupAuto),
             selected = groupSel == GROUP_AUTO,
