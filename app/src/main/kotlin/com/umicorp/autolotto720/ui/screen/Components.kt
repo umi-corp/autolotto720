@@ -363,7 +363,7 @@ fun StatusPill(
         PillTone.Pending -> scheme.primaryContainer to scheme.onPrimaryContainer
         PillTone.Neutral -> scheme.surfaceVariant to if (dark) scheme.onSurfaceVariant else LgMutedPillInk
         PillTone.Error -> scheme.errorContainer to scheme.onErrorContainer
-        PillTone.Warning -> if (dark) LgWarnContainerDark to LgOnWarnContainerDark else LgWarnContainer to LgOnWarnContainer
+        PillTone.Warning -> warningContainer() to warningOnContainer()
     }
     Box(
         modifier = modifier
@@ -387,6 +387,10 @@ fun warningInk(): Color = if (isSystemInDarkTheme()) LgWarnInkDark else LgWarnIn
 /** 경고 바탕색(경고 카드·강조 배경). */
 @Composable
 fun warningContainer(): Color = if (isSystemInDarkTheme()) LgWarnContainerDark else LgWarnContainer
+
+/** 경고 바탕 위 글자·아이콘색. */
+@Composable
+fun warningOnContainer(): Color = if (isSystemInDarkTheme()) LgOnWarnContainerDark else LgOnWarnContainer
 
 /** 화면에 돌아올 때마다(시스템 설정·다른 프로세스가 바꾼 값) [read]를 다시 읽는다. */
 @Composable
@@ -432,7 +436,7 @@ fun WarningCard(
     actionLabel: String? = null,
     onAction: () -> Unit = {},
 ) {
-    val content = if (isSystemInDarkTheme()) LgOnWarnContainerDark else LgOnWarnContainer
+    val content = warningOnContainer()
     Column(
         modifier
             .fillMaxWidth()
