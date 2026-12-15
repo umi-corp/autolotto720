@@ -31,14 +31,10 @@ object BudgetGuard {
      * [pending]=미결 PENDING(확정 전 결제) — 프로세스 사망으로 원장에 아직 없는 시도 금액을 예산에 포함해
      * 같은 예산의 재사용을 막는다(원장은 확정 후에만 기록되므로 이중 계산되지 않는다).
      */
-    fun check(entries: List<SpendEntry>, today: Long, round: Int, attempt: Int, daily: Int, weekly: Int, pending: SpendEntry? = null): Boolean {
-        val pToday = if (pending?.epochDay == today) pending.amount else 0
-        val pRound = if (pending?.round == round) pending.amount else 0
-        return spentToday(entries, today) + pToday + attempt <= daily &&
-            spentInRound(entries, round) + pRound + attempt <= weekly
-    }
+    fun check(entries: List<SpendEntry>, today: Long, round: Int, attempt: Int, daily: Int, weekly: Int, pending: SpendEntry? = null): Boolean =
+        overrun(entries, today, round, attempt, daily, weekly, pending) == null
 
-    /** [check]가 막는 시도의 넘은 한도. [check]가 허용하면 null. */
+    /** 시도가 넘은 한도와 남은 한도. 일·회차 모두 `쓴 금액 + 미결 PENDING + 시도 금액 ≤ 한도`면 null. */
     fun overrun(entries: List<SpendEntry>, today: Long, round: Int, attempt: Int, daily: Int, weekly: Int, pending: SpendEntry? = null): BudgetOverrun? {
         val usedToday = spentToday(entries, today) + if (pending?.epochDay == today) pending.amount else 0
         val usedInRound = spentInRound(entries, round) + if (pending?.round == round) pending.amount else 0
