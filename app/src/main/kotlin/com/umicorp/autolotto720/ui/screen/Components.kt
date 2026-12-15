@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -445,15 +446,28 @@ fun WarningCard(
             Text(text, color = content, style = MaterialTheme.typography.bodyMedium)
         }
         if (actionLabel != null) {
-            TextButton(
-                onClick = onAction,
+            ChevronTextButton(
+                actionLabel,
+                onAction,
                 modifier = Modifier.align(Alignment.End),
                 colors = ButtonDefaults.textButtonColors(contentColor = warningInk()),
-            ) {
-                Text(actionLabel, fontWeight = FontWeight.Bold)
-                Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
-            }
+            )
         }
+    }
+}
+
+/** 굵은 글자와 › 아이콘의 글자 버튼(경고 카드 동작·설정의 번호 탭 이동). */
+@Composable
+fun ChevronTextButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    colors: ButtonColors = ButtonDefaults.textButtonColors(),
+    contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
+) {
+    TextButton(onClick = onClick, modifier = modifier, colors = colors, contentPadding = contentPadding) {
+        Text(text, fontWeight = FontWeight.Bold)
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
     }
 }
 

@@ -786,14 +786,12 @@ private fun SentenceWithTrailingButton(sentence: @Composable () -> Unit, button:
 @Composable
 private fun NumbersTabButton(onClick: () -> Unit) {
     val name = stringResource(R.string.cdGoToNumbersTab)
-    TextButton(
-        onClick = onClick,
+    ChevronTextButton(
+        stringResource(R.string.buttonNumbersTab),
+        onClick,
         modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = name },
         contentPadding = PaddingValues(start = 12.dp, top = 8.dp, end = 0.dp, bottom = 8.dp),
-    ) {
-        Text(stringResource(R.string.buttonNumbersTab), fontWeight = FontWeight.Bold)
-        Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
-    }
+    )
 }
 
 /** ListItem 컨테이너 투명 — 부모 카드색이 비치게(섹션 묶음 룩). */
