@@ -26,8 +26,8 @@ import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Test
 import java.time.ZonedDateTime
+import java.util.concurrent.atomic.AtomicReference
 
-/** 예약 구매 워커를 가짜 동행복권으로 끝까지 돌린다: 세트 구매 → 알림 글 → 홈 카드 기록. */
 class AutoPurchaseWorkerWiringTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val notifications = context.getSystemService(NotificationManager::class.java)
@@ -63,25 +63,21 @@ class AutoPurchaseWorkerWiringTest {
 
     private fun spentThisRound() = BudgetGuard.spentInRound(BudgetGuard.parseLedger(store.getSpendLedger()), round)
 
-    private fun posted(): StatusBarNotification {
-        val deadline = System.currentTimeMillis() + 3_000
-        while (notifications.activeNotifications.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(50)
-        return notifications.activeNotifications.single()
-    }
+    private fun posted() = notifications.awaitSingle()
 
     private val StatusBarNotification.title get() = notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
     private val StatusBarNotification.text get() = notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
 
     @Test fun savedTwoSetsBuyTenTicketsAndPostOneNotificationThatTheHomeCardRepeats() {
         arrange(language = "ko")
-        var progressWhileSetTwoPays: String? = null
-        fake.onConnPro = { set -> if (set == 2) progressWhileSetTwoPays = store.getSetProgress() }
+        val progressWhileSetTwoPays = AtomicReference<String?>()
+        fake.onConnPro = { set -> if (set == 2) progressWhileSetTwoPays.set(store.getSetProgress()) }
 
         assertEquals(ListenableWorker.Result.success(), runWorker())
 
         assertEquals(2, fake.payments)
         assertEquals(10_000, spentThisRound())
-        assertNotNull("set 1 progress must be on disk before set 2 pays", progressWhileSetTwoPays)
+        assertNotNull("set 1 progress must be on disk before set 2 pays", progressWhileSetTwoPays.get())
         assertNull(store.getSetProgress())
         val title = "🎰 AutoLotto720 자동 구매 완료!"
         val body = "제 ${round}회 · 2세트 · 10매\n세트 1 · 1~5조 482911\n세트 2 · 1~5조 482912"
@@ -127,4 +123,11 @@ fun runAutoPurchase(context: Context, fake: FakeDhlottery, store: SecureStore): 
         })
         .build()
         .doWork()
+}
+
+/** 이 앱이 올린 알림이 정확히 하나 나타날 때까지 3초 기다려 돌려준다. */
+fun NotificationManager.awaitSingle(): StatusBarNotification {
+    val deadline = System.currentTimeMillis() + 3_000
+    while (activeNotifications.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(50)
+    return activeNotifications.single()
 }

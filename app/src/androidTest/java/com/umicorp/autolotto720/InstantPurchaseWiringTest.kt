@@ -20,14 +20,14 @@ import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Test
 import java.time.ZonedDateTime
+import java.util.concurrent.ConcurrentHashMap
 
-/** 지금 바로 구매를 화면 상태 머신(ViewModel)부터 가짜 동행복권까지 실제 연결로 돌린다. */
 class InstantPurchaseWiringTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context: Context = instrumentation.targetContext
     private val fake = FakeDhlottery()
     private val viewModels = ViewModelStore()
-    private var failNextCommit = false
+    @Volatile private var failNextCommit = false
     private lateinit var store: SecureStore
     private lateinit var app: AppContainer
     private val round = Round720.getUpcomingDrawRound()
@@ -62,7 +62,7 @@ class InstantPurchaseWiringTest {
 
     @Test fun firstPurchaseWithTwoSavedSetsReportsEachSetAndGuardsTheRound() {
         val vm = ViewModelProvider(viewModels, app.viewModelFactory)[PurchaseSetupViewModel::class.java]
-        val stateAtPayment = mutableMapOf<Int, InstantState>()
+        val stateAtPayment = ConcurrentHashMap<Int, InstantState>()
         fake.onConnPro = { set -> stateAtPayment[set] = vm.instantState.value }
 
         instrumentation.runOnMainSync { vm.onInstantTap() }

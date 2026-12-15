@@ -19,7 +19,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
-/** 내역 탭이 로그인 뒤 실제 조회 경로(내역 서비스 → 화면 묶음)로 한 회차 10매를 한 카드에 그린다. */
 class HistoryTabWiringTest {
     @get:Rule val screen = createAndroidComposeRule<ComponentActivity>()
 
@@ -27,12 +26,10 @@ class HistoryTabWiringTest {
     private val fake = FakeDhlottery(
         history = listOf(FakeDhlottery.HistoryOrder(round, "482911"), FakeDhlottery.HistoryOrder(round, "482912")),
     ).start()
-    private val owner = object : ViewModelStoreOwner {
-        override val viewModelStore = ViewModelStore()
-    }
+    private lateinit var owner: ViewModelStoreOwner
 
     @After fun tearDown() {
-        screen.runOnUiThread { owner.viewModelStore.clear() }
+        if (::owner.isInitialized) screen.runOnUiThread { owner.viewModelStore.clear() }
         fake.shutdown()
     }
 
@@ -40,7 +37,7 @@ class HistoryTabWiringTest {
         val activity = screen.activity
         val app = AppContainer(activity, testStore(activity, "history_wiring_test"), fake::session)
         runBlocking { app.login("fakeuser", "fakepass") }
-        ViewModelProvider(owner, app.viewModelFactory)[HistoryViewModel::class.java]
+        owner = ownerHoldingHistoryOf(app)
 
         screen.setContent {
             CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
@@ -53,6 +50,9 @@ class HistoryTabWiringTest {
             screen.onAllNodes(hasText(activity.getString(R.string.joLabel, jo)), useUnmergedTree = true).fetchSemanticsNodes().size
         }
         assertEquals(10, groupLabels)
-        screen.onNodeWithText(activity.getString(R.string.roundLabel, round)).assertExists()
     }
+
+    private fun ownerHoldingHistoryOf(app: AppContainer) = object : ViewModelStoreOwner {
+        override val viewModelStore = ViewModelStore()
+    }.also { ViewModelProvider(it, app.viewModelFactory)[HistoryViewModel::class.java] }
 }

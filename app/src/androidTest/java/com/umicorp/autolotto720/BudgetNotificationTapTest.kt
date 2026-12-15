@@ -22,7 +22,6 @@ import org.junit.Rule
 import org.junit.Test
 import java.time.ZonedDateTime
 
-/** 예약 구매가 예산 한도로 멈춘 알림을 누르면 앱이 설정 탭의 예산 한도 칸까지 내려간다. */
 class BudgetNotificationTapTest {
     @get:Rule val screen = createAndroidComposeRule<ComponentActivity>()
 
@@ -54,7 +53,7 @@ class BudgetNotificationTapTest {
 
     @Test fun tappingTheBudgetNotificationScrollsSettingsToTheBudgetLimits() {
         runAutoPurchase(context, fake, store)
-        val posted = notifications.activeNotifications.single()
+        val posted = notifications.awaitSingle()
         assertEquals(context.getString(R.string.notifyBudgetTitle), posted.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertEquals(0, fake.payments)
 
