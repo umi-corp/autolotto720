@@ -449,9 +449,9 @@
     <string name="budgetCurrentOverLimit">Numbers tab total ₩%1$s exceeds the limit, blocking auto-purchase and Buy Now.</string>
     <string name="setsConfigured">All-groups set: %1$d set(s)</string>
     <string name="budgetDialogNumbersTotal">Numbers tab total: ₩%1$s per draw</string>
-    <string name="notifyPartialTitle">⚠️ AutoLotto720 auto-purchase partially complete</string>
+    <string name="notifyPartialTitle">⚠️ AutoLotto720 partial purchase</string>
     <string name="cdGoToNumbersTab">Go to the Numbers tab</string>
-    <string name="notifyAutoPurchaseDoneTitle">🎰 AutoLotto720 auto-purchase complete</string>
+    <string name="notifyAutoPurchaseDoneTitle">🎰 AutoLotto720 purchase complete</string>
     <string name="notifyCheckNeededTitle">⚠️ AutoLotto720 check needed</string>
     <string name="notifyBudgetTitle">ℹ️ AutoLotto720 budget limit</string>
     <string name="reasonBalanceLow">Low deposit balance</string>
