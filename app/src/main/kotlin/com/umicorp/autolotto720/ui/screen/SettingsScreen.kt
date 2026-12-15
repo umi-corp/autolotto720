@@ -104,6 +104,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
@@ -438,7 +439,7 @@ fun SettingsScreen(
                     colors = transparentListColors(),
                     leadingContent = { SettingIcon(Icons.Rounded.AccountBalanceWallet, LgGreen) },
                     headlineContent = { Text(stringResource(R.string.budgetDailyLabel), fontWeight = FontWeight.Bold) },
-                    trailingContent = { Text("₩${formatNumber(dailyBudget)}", fontWeight = FontWeight.SemiBold) },
+                    trailingContent = { LimitAmount(dailyBudget, short = budgetWarning?.daily == true, warningTag = TAG_DAILY_LIMIT_WARNING) },
                 )
                 HorizontalDivider()
                 ListItem(
@@ -446,8 +447,10 @@ fun SettingsScreen(
                     colors = transparentListColors(),
                     leadingContent = { SettingIcon(Icons.Rounded.AccountBalanceWallet, LgAmber) },
                     headlineContent = { Text(stringResource(R.string.budgetWeeklyLabel), fontWeight = FontWeight.Bold) },
-                    trailingContent = { Text("₩${formatNumber(weeklyBudget)}", fontWeight = FontWeight.SemiBold) },
+                    trailingContent = { LimitAmount(weeklyBudget, short = budgetWarning?.round == true, warningTag = TAG_ROUND_LIMIT_WARNING) },
                 )
+                HorizontalDivider()
+                BudgetLimitNote(total = attemptAmount(numberConfig), overLimit = budgetWarning != null)
             }
             Spacer(Modifier.height(24.dp))
 
@@ -662,6 +665,7 @@ fun SettingsScreen(
         BudgetDialog(
             title = stringResource(R.string.budgetDailyLabel),
             initial = dailyBudget,
+            numbersTotal = attemptAmount(numberConfig),
             onDismiss = { showDailyBudget = false },
             onConfirm = { v -> vm.setDailyBudget(v); showDailyBudget = false },
         )
@@ -670,6 +674,7 @@ fun SettingsScreen(
         BudgetDialog(
             title = stringResource(R.string.budgetWeeklyLabel),
             initial = weeklyBudget,
+            numbersTotal = attemptAmount(numberConfig),
             onDismiss = { showWeeklyBudget = false },
             onConfirm = { v -> vm.setWeeklyBudget(v); showWeeklyBudget = false },
         )
@@ -686,6 +691,44 @@ private fun SettingsSection(title: String, content: @Composable () -> Unit) {
     SectionHeader(title, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
     SectionCard(contentPadding = PaddingValues(vertical = 4.dp)) {
         Column(Modifier.animateContentSize(animationSpec = MotionSpecs.gentle())) { content() }
+    }
+}
+
+internal const val TAG_DAILY_LIMIT_WARNING = "dailyLimitWarning"
+internal const val TAG_ROUND_LIMIT_WARNING = "roundLimitWarning"
+
+/** 한도 행 금액 — 번호 탭 합계보다 작은 한도([short])는 ⚠와 경고색. */
+@Composable
+private fun LimitAmount(won: Int, short: Boolean, warningTag: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (short) {
+            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = warningInk(), modifier = Modifier.testTag(warningTag).size(18.dp))
+            Spacer(Modifier.width(4.dp))
+        }
+        Text("₩${formatNumber(won)}", fontWeight = FontWeight.SemiBold, color = if (short) warningInk() else Color.Unspecified)
+    }
+}
+
+/** 예산 한도 섹션 맨 아래 설명 — 한도의 뜻과 번호 탭에 저장된 회차당 합계. 합계가 한도를 넘으면([overLimit]) 경고 카드. */
+@Composable
+internal fun BudgetLimitNote(total: Int, overLimit: Boolean, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+        Text(
+            stringResource(R.string.budgetLimitNote),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        if (overLimit) {
+            WarningCard(stringResource(R.string.budgetCurrentOverLimit, formatNumber(total)))
+        } else {
+            Text(
+                if (total == 0) stringResource(R.string.budgetCurrentSettingEmpty)
+                else stringResource(R.string.budgetCurrentSetting, formatNumber(total)),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 
@@ -905,7 +948,7 @@ private fun ThresholdDialog(initial: Int, onDismiss: () -> Unit, onConfirm: (Int
 
 /** 예산 한도 입력 — 1,000원 단위·1,000~150,000 범위. 확정 시 [coerceBudget]로 반올림·클램프. */
 @Composable
-private fun BudgetDialog(title: String, initial: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
+private fun BudgetDialog(title: String, initial: Int, numbersTotal: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
     var text by remember { mutableStateOf(initial.toString()) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -916,6 +959,7 @@ private fun BudgetDialog(title: String, initial: Int, onDismiss: () -> Unit, onC
                 onValueChange = { text = it.filter(Char::isDigit) },
                 label = { Text(stringResource(R.string.thresholdInputHint)) },
                 prefix = { Text("₩ ") },
+                supportingText = { Text(stringResource(R.string.budgetDialogNumbersTotal, formatNumber(numbersTotal))) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
