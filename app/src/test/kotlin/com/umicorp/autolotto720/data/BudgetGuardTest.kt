@@ -124,14 +124,13 @@ class BudgetGuardTest {
 
     @Test fun `overrun agrees with check`() {
         val led = listOf(e(325, 100, 3000), e(324, 99, 2000))
-        for (attempt in listOf(0, 1000, 2000, 5000, 10_000)) for (daily in listOf(0, 3000, 5000, 15_000)) for (weekly in listOf(0, 3000, 5000, 15_000)) {
-            for (pending in listOf(null, e(325, 100, 5000))) {
-                assertEquals(
-                    "attempt=$attempt daily=$daily weekly=$weekly pending=$pending",
-                    BudgetGuard.check(led, 100, 325, attempt, daily, weekly, pending),
-                    BudgetGuard.overrun(led, 100, 325, attempt, daily, weekly, pending) == null,
-                )
-            }
+        val limits = listOf(0, 3000, 5000, 15_000)
+        for (attempt in listOf(0, 1000, 2000, 5000, 10_000)) for (daily in limits) for (weekly in limits) for (pending in listOf(null, e(325, 100, 5000))) {
+            assertEquals(
+                "attempt=$attempt daily=$daily weekly=$weekly pending=$pending",
+                BudgetGuard.check(led, 100, 325, attempt, daily, weekly, pending),
+                BudgetGuard.overrun(led, 100, 325, attempt, daily, weekly, pending) == null,
+            )
         }
     }
 }

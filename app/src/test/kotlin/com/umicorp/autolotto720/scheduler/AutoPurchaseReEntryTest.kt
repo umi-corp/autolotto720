@@ -50,10 +50,11 @@ class AutoPurchaseReEntryTest {
     private val store = mapStore(disk)
     private val notices = mutableListOf<SetResultView>()
 
+    private fun progress(owner: String = "umi") = SetProgress(round, owner, 2, 1, listOf("482913")).toJson()
     private fun notice(userId: String? = "umi") = AutoPurchaseWorker.noticeInterruptedSets(store, tuesday, userId) { notices += it }
 
     @Test fun `progress left by a killed run is announced once and cleared`() {
-        store.recordSet(round, "umi", 100, 5000, pending = null, progress = SetProgress(round, "umi", 2, 1, listOf("482913")).toJson())
+        store.recordSet(round, "umi", 100, 5000, pending = null, progress = progress())
 
         notice()
         notice()
@@ -65,7 +66,7 @@ class AutoPurchaseReEntryTest {
     @Test fun `corrupt progress or another account's progress is cleared without a notice`() {
         disk[SecureKeys.SET_PROGRESS] = "{broken"
         notice()
-        disk[SecureKeys.SET_PROGRESS] = SetProgress(round, "other", 2, 1, listOf("482913")).toJson()
+        disk[SecureKeys.SET_PROGRESS] = progress(owner = "other")
         notice()
 
         assertEquals(emptyList<SetResultView>(), notices)
@@ -73,7 +74,7 @@ class AutoPurchaseReEntryTest {
     }
 
     @Test fun `a failing notice never escapes into the purchase run`() {
-        disk[SecureKeys.SET_PROGRESS] = SetProgress(round, "umi", 2, 1, listOf("482913")).toJson()
+        disk[SecureKeys.SET_PROGRESS] = progress()
 
         AutoPurchaseWorker.noticeInterruptedSets(store, tuesday, "umi") { error("notification failed") }
     }

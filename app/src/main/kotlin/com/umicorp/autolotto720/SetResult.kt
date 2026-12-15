@@ -43,38 +43,30 @@ data class SetResultView(val title: SetResultTitle, val lines: List<SetResultLin
 
 /** 세트 모드 결과 → 제목 종류와 본문 줄. 결과 창·예약 구매 알림·홈 카드의 세트 줄은 모두 여기서 나온다. */
 fun setResultView(result: PurchaseResult720): SetResultView {
-    val groups = result.tickets.groupBy { it.number }.entries.mapIndexed { i, (number, tickets) ->
+    val ticketLines = result.tickets.groupBy { it.number }.entries.mapIndexed { i, (number, tickets) ->
         SetResultLine.Tickets(if (result.confirmedByHistory) null else i + 1, tickets.map { it.jo }.sorted(), number)
     }
-    val full = groups.count { it.groups.size == TICKETS_PER_SET }
+    val full = ticketLines.count { it.groups.size == TICKETS_PER_SET }
     val stop = result.stop
-        ?: return SetResultView(SetResultTitle.DONE, listOf(SetResultLine.Summary(result.round, full, result.tickets.size)) + groups)
-    val head = listOf(SetResultLine.PartialSummary(result.round, result.requestedSets, full, result.tickets.size)) + groups
-    val attempted = full + if (stop is SetStop.Unknown || stop is SetStop.InSetPartial) 1 else 0
-    val remaining = result.requestedSets - attempted
+        ?: return SetResultView(SetResultTitle.DONE, listOf(SetResultLine.Summary(result.round, full, result.tickets.size)) + ticketLines)
+    val inDoubt = stop is SetStop.Unknown || stop is SetStop.InSetPartial
+    val remaining = result.requestedSets - full - if (inDoubt) 1 else 0
     val notPurchased = listOfNotNull(SetResultLine.NotPurchased(remaining).takeIf { remaining > 0 })
-    return when (stop) {
-        is SetStop.Rejected -> SetResultView(
-            SetResultTitle.PARTIAL,
-            head + notPurchased +
-                SetResultLine.Reason(SetFailReason.Server(stop.cause.message ?: stop.cause.toString())) + SetResultLine.BuyMore,
-        )
-        SetStop.BalanceLow -> SetResultView(
-            SetResultTitle.PARTIAL,
-            head + notPurchased + SetResultLine.Reason(SetFailReason.BalanceLow) + SetResultLine.BuyMore,
-        )
-        SetStop.BalanceUnknown -> SetResultView(SetResultTitle.PARTIAL, head + notPurchased + SetResultLine.Reason(SetFailReason.BalanceUnknown))
-        SetStop.Interrupted, SetStop.PendingWriteFailed, SetStop.RecordFailed -> SetResultView(SetResultTitle.PARTIAL, head + notPurchased)
-        SetStop.SalesClosed -> SetResultView(SetResultTitle.PARTIAL, head + SetResultLine.SalesClosed(remaining))
-        is SetStop.Unknown -> SetResultView(SetResultTitle.CHECK_NEEDED, head + SetResultLine.Unknown(stop.set) + notPurchased)
+    val tail = when (stop) {
+        is SetStop.Rejected ->
+            notPurchased + SetResultLine.Reason(SetFailReason.Server(stop.cause.message ?: stop.cause.toString())) + SetResultLine.BuyMore
+        SetStop.BalanceLow -> notPurchased + SetResultLine.Reason(SetFailReason.BalanceLow) + SetResultLine.BuyMore
+        SetStop.BalanceUnknown -> notPurchased + SetResultLine.Reason(SetFailReason.BalanceUnknown)
+        SetStop.Interrupted, SetStop.PendingWriteFailed, SetStop.RecordFailed -> notPurchased
+        SetStop.SalesClosed -> listOf(SetResultLine.SalesClosed(remaining))
+        is SetStop.Unknown -> listOf(SetResultLine.Unknown(stop.set)) + notPurchased
         is SetStop.InSetPartial -> {
             val confirmed = result.tickets.size - TICKETS_PER_SET * (stop.set - 1)
-            SetResultView(
-                SetResultTitle.CHECK_NEEDED,
-                head + SetResultLine.InSetPartial(stop.set, confirmed, TICKETS_PER_SET - confirmed) + notPurchased,
-            )
+            listOf(SetResultLine.InSetPartial(stop.set, confirmed, TICKETS_PER_SET - confirmed)) + notPurchased
         }
     }
+    val head = listOf(SetResultLine.PartialSummary(result.round, result.requestedSets, full, result.tickets.size)) + ticketLines
+    return SetResultView(if (inDoubt) SetResultTitle.CHECK_NEEDED else SetResultTitle.PARTIAL, head + tail)
 }
 
 /** 예약 구매 재실행 알림용 결과. 진행 기록이 [round]·[owner]의 것이 아니거나 손상이면 null, 그 회차 PENDING이 남았으면 다음 세트가 결과 불명. */
@@ -83,8 +75,7 @@ fun interruptedSetResult(progressRaw: String?, pendingRaw: String?, round: Int, 
     val tickets = p.numbers.flatMap { number -> (1..TICKETS_PER_SET).map { Ticket720(round, it, number, purchaseDate = at) } }
     val stop = when {
         p.done == p.sets -> null
-        parsePending(pendingRaw)?.round == round ->
-            SetStop.Unknown(p.done + 1, IllegalStateException("이전 실행이 세트 ${p.done + 1} 결과를 기록하기 전에 끝났습니다."))
+        parsePending(pendingRaw)?.round == round -> SetStop.Unknown(p.done + 1, IllegalStateException())
         else -> SetStop.Interrupted
     }
     return PurchaseResult720(round, tickets, p.done * SET_PRICE, requestedSets = p.sets, stop = stop)

@@ -23,9 +23,19 @@ import java.time.LocalDateTime
 class SetResultViewTest {
 
     private val round = 325
+    private val at = LocalDateTime.of(2026, 7, 16, 23, 0)
 
-    private fun set(number: String, groups: Iterable<Int> = 1..5) =
-        groups.map { Ticket720(round, it, number, purchaseDate = LocalDateTime.of(2026, 7, 16, 23, 0)) }
+    private fun set(number: String, groups: Iterable<Int> = 1..5) = groups.map { Ticket720(round, it, number, purchaseDate = at) }
+
+    private fun full(set: Int?, number: String) = Tickets(set, groups = listOf(1, 2, 3, 4, 5), number = number)
+
+    private fun stoppedAfterSet1(stop: SetStop?) = PurchaseResult720(round, set("482913"), 5_000, requestedSets = 3, stop = stop)
+
+    private val afterSet1 = listOf(
+        PartialSummary(round, requested = 3, bought = 1, tickets = 5),
+        full(1, "482913"),
+        NotPurchased(sets = 2),
+    )
 
     @Test fun `two complete sets give the done title, the summary and one line per set`() {
         val result = PurchaseResult720(round, set("482913") + set("105377"), 10_000, requestedSets = 2)
@@ -35,8 +45,8 @@ class SetResultViewTest {
                 SetResultTitle.DONE,
                 listOf(
                     Summary(round, sets = 2, tickets = 10),
-                    Tickets(set = 1, groups = listOf(1, 2, 3, 4, 5), number = "482913"),
-                    Tickets(set = 2, groups = listOf(1, 2, 3, 4, 5), number = "105377"),
+                    full(1, "482913"),
+                    full(2, "105377"),
                 ),
             ),
             setResultView(result),
@@ -45,20 +55,10 @@ class SetResultViewTest {
 
     @Test fun `server rejection of set 2 is partial with the remaining sets, its reason and the buy-more hint`() {
         val rejected = DhlotteryException("세트 주문 생성 실패(code=302): 판매 한도 초과")
-        val result = PurchaseResult720(round, set("482913"), 5_000, requestedSets = 3, stop = SetStop.Rejected(rejected))
 
         assertEquals(
-            SetResultView(
-                SetResultTitle.PARTIAL,
-                listOf(
-                    PartialSummary(round, requested = 3, bought = 1, tickets = 5),
-                    Tickets(set = 1, groups = listOf(1, 2, 3, 4, 5), number = "482913"),
-                    NotPurchased(sets = 2),
-                    Reason(SetFailReason.Server("세트 주문 생성 실패(code=302): 판매 한도 초과")),
-                    BuyMore,
-                ),
-            ),
-            setResultView(result),
+            SetResultView(SetResultTitle.PARTIAL, afterSet1 + Reason(SetFailReason.Server("세트 주문 생성 실패(code=302): 판매 한도 초과")) + BuyMore),
+            setResultView(stoppedAfterSet1(SetStop.Rejected(rejected))),
         )
     }
 
@@ -70,8 +70,8 @@ class SetResultViewTest {
                 SetResultTitle.PARTIAL,
                 listOf(
                     PartialSummary(round, requested = 5, bought = 2, tickets = 10),
-                    Tickets(set = 1, groups = listOf(1, 2, 3, 4, 5), number = "482913"),
-                    Tickets(set = 2, groups = listOf(1, 2, 3, 4, 5), number = "105377"),
+                    full(1, "482913"),
+                    full(2, "105377"),
                     SalesClosed(sets = 3),
                 ),
             ),
@@ -89,7 +89,7 @@ class SetResultViewTest {
                 SetResultTitle.CHECK_NEEDED,
                 listOf(
                     PartialSummary(round, requested = 3, bought = 1, tickets = 5),
-                    Tickets(set = 1, groups = listOf(1, 2, 3, 4, 5), number = "482913"),
+                    full(1, "482913"),
                     Unknown(set = 2),
                     NotPurchased(sets = 1),
                 ),
@@ -106,7 +106,7 @@ class SetResultViewTest {
         assertEquals(
             listOf(
                 PartialSummary(round, requested = 2, bought = 1, tickets = 5),
-                Tickets(set = 1, groups = listOf(1, 2, 3, 4, 5), number = "482913"),
+                full(1, "482913"),
                 Unknown(set = 2),
             ),
             setResultView(result).lines,
@@ -123,7 +123,7 @@ class SetResultViewTest {
                 SetResultTitle.CHECK_NEEDED,
                 listOf(
                     PartialSummary(round, requested = 3, bought = 1, tickets = 8),
-                    Tickets(set = 1, groups = listOf(1, 2, 3, 4, 5), number = "482913"),
+                    full(1, "482913"),
                     Tickets(set = 2, groups = listOf(1, 2, 4), number = "105377"),
                     InSetPartial(set = 2, confirmed = 3, unknown = 2),
                     NotPurchased(sets = 1),
@@ -132,14 +132,6 @@ class SetResultViewTest {
             setResultView(result),
         )
     }
-
-    private fun stoppedAfterSet1(stop: SetStop?) = PurchaseResult720(round, set("482913"), 5_000, requestedSets = 3, stop = stop)
-
-    private val afterSet1 = listOf(
-        PartialSummary(round, requested = 3, bought = 1, tickets = 5),
-        Tickets(set = 1, groups = listOf(1, 2, 3, 4, 5), number = "482913"),
-        NotPurchased(sets = 2),
-    )
 
     @Test fun `low balance before set 2 reads as a rejection with the buy-more hint`() {
         assertEquals(
@@ -180,8 +172,8 @@ class SetResultViewTest {
                 SetResultTitle.DONE,
                 listOf(
                     Summary(round, sets = 2, tickets = 10),
-                    Tickets(set = null, groups = listOf(1, 2, 3, 4, 5), number = "482913"),
-                    Tickets(set = null, groups = listOf(1, 2, 3, 4, 5), number = "105377"),
+                    full(null, "482913"),
+                    full(null, "105377"),
                 ),
             ),
             setResultView(result),
@@ -190,7 +182,6 @@ class SetResultViewTest {
 
     // ---- 재실행 알림: 진행 기록 → 결과 ----
 
-    private val at = LocalDateTime.of(2026, 7, 16, 23, 0)
     private fun progress(sets: Int, numbers: List<String>, round: Int = this.round, owner: String = "umi") =
         SetProgress(round, owner, sets, numbers.size, numbers).toJson()
     private val pendingThisRound = pendingJson(round, 100, SET_PRICE, ledgerOk = true, owner = "umi")
@@ -203,7 +194,7 @@ class SetResultViewTest {
                 SetResultTitle.CHECK_NEEDED,
                 listOf(
                     PartialSummary(round, requested = 3, bought = 1, tickets = 5),
-                    Tickets(set = 1, groups = listOf(1, 2, 3, 4, 5), number = "482913"),
+                    full(1, "482913"),
                     Unknown(set = 2),
                     NotPurchased(sets = 1),
                 ),
@@ -222,7 +213,7 @@ class SetResultViewTest {
                     SetResultTitle.PARTIAL,
                     listOf(
                         PartialSummary(round, requested = 2, bought = 1, tickets = 5),
-                        Tickets(set = 1, groups = listOf(1, 2, 3, 4, 5), number = "482913"),
+                        full(1, "482913"),
                         NotPurchased(sets = 1),
                     ),
                 ),
@@ -239,8 +230,8 @@ class SetResultViewTest {
                 SetResultTitle.DONE,
                 listOf(
                     Summary(round, sets = 2, tickets = 10),
-                    Tickets(set = 1, groups = listOf(1, 2, 3, 4, 5), number = "482913"),
-                    Tickets(set = 2, groups = listOf(1, 2, 3, 4, 5), number = "105377"),
+                    full(1, "482913"),
+                    full(2, "105377"),
                 ),
             ),
             setResultView(result),

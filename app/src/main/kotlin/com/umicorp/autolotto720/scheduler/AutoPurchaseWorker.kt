@@ -157,7 +157,8 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 val autoEnabled = store.getAutoEnabled()
                 // 번호 탭 설정(조/번호)을 단일 출처로 — 슬롯별 자동/반자동/수동을 그대로 산다(매수만이 아님).
                 val config = NumberConfig720.fromJson(store.getNumberConfig()) ?: NumberConfig720.empty()
-                noticeInterruptedSets(store, ZonedDateTime.now(Round720.KST), userId, ::notifySets)
+                val now = ZonedDateTime.now(Round720.KST)
+                noticeInterruptedSets(store, now, userId, ::notifySets)
 
                 if (!autoEnabled || userId == null || password == null) return
                 if (config.gameCount == 0) return
@@ -166,8 +167,6 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 // ponytail: 구매 계약(AES, pension.js) 미확보 — 게이트 켜지기 전까지 조용히 무동작(재시도 없음).
                 // Feature720.PURCHASE_ENABLED=true로 뒤집히면 아래 가드부터 정상 작동한다.
                 if (!Feature720.PURCHASE_ENABLED) return
-
-                val now = ZonedDateTime.now(Round720.KST)
 
                 step = "sales_close_guard"
                 // round는 이후 모든 경로에 동일 회차로 주입(TOCTOU 제거)
