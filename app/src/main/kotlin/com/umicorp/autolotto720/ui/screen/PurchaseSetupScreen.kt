@@ -1504,14 +1504,7 @@ internal fun InstantPurchaseDialogs(
                         )
                     }
                     // 결제는 성공했으나 로컬 회차 가드 저장 실패 — 예약 자동구매를 중단했음을 경고(F3).
-                    if (!state.guardSaved) {
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            stringResource(R.string.instantGuardSaveFailed),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
+                    if (!state.guardSaved) GuardSaveFailedNote()
                 }
             },
             confirmButton = {
@@ -1584,19 +1577,22 @@ private fun SetResultDialog(state: InstantState.Success, onDismiss: () -> Unit) 
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 SetResultLines(view.lines, fromHistory = state.result.confirmedByHistory)
-                if (!state.guardSaved) {
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        stringResource(R.string.instantGuardSaveFailed),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
+                if (!state.guardSaved) GuardSaveFailedNote()
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.buttonConfirm)) }
         },
+    )
+}
+
+@Composable
+private fun GuardSaveFailedNote() {
+    Spacer(Modifier.height(12.dp))
+    Text(
+        stringResource(R.string.instantGuardSaveFailed),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
     )
 }
 
