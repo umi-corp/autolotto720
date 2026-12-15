@@ -122,6 +122,8 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation(composeBom)
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.work:work-testing:2.10.0")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 
     testImplementation("junit:junit:4.13.2")
     // JVM 단위테스트에서 org.json은 android.jar 스텁(RuntimeException "Stub!") → 실제 구현 주입

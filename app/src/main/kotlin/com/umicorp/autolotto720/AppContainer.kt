@@ -81,18 +81,22 @@ import kotlin.coroutines.cancellation.CancellationException
  * 백그라운드 알람 콜백은 위젯/플로우 접근 없이 SecureStore를 raw 키로 직접 읽으므로, 백그라운드가
  * 필요로 하는 값은 반드시 SecureStore에도 영속해야 한다. 그 양방향 쓰기를 이 클래스의 setter들이 일원화한다.
  */
-class AppContainer(context: Context) {
+class AppContainer internal constructor(
+    context: Context,
+    val store: SecureStore,
+    private val newSession: () -> DhlotterySession,
+) {
+    constructor(context: Context) : this(context, SecureStore(context.applicationContext), { DhlotterySession() })
 
     private val appContext: Context = context.applicationContext
 
     // === 공유 서비스 ===
-    val store = SecureStore(appContext)
-    val session = DhlotterySession()
+    val session = newSession()
     val auth = AuthService(session)
     val scheduler = AlarmScheduler(appContext)
 
     // === 720 서비스 ===
-    val resultService720 = ResultService720()
+    val resultService720 = ResultService720(newSession())
     val historyService720 = HistoryService720(session, resultService720)
     val ledgerStore = LedgerStore(File(appContext.filesDir, "ledger"), "720")
 
@@ -522,7 +526,7 @@ class AppContainer(context: Context) {
         check(Feature720.PURCHASE_ENABLED) { "instant purchase is gated off" }
         // 즉시 구매 전용 세션(F5) — 공유 auth/session은 수동 login()/logout()이 PurchaseLock 밖에서 변이하므로
         // 구매 중 세션이 덮일 수 있다. 워커와 동일하게 자체 세션으로 격리해 경합을 원천 차단한다.
-        val purchaseSession = DhlotterySession()
+        val purchaseSession = newSession()
         val purchaseAuth = AuthService(purchaseSession)
         val result = PurchaseLock.mutex.withLock {
             // 락 대기 중 판매 마감·회차 경계를 넘었을 수 있어 게이트 전부를 락 안에서 재평가.

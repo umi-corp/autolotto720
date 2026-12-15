@@ -63,11 +63,18 @@ object PurchaseLock {
  *
  * 네트워크는 Worker(코루틴, ~10분 한도)에서 수행 — onReceive 10초 제한 회피.
  */
-class AutoPurchaseWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+class AutoPurchaseWorker internal constructor(
+    context: Context,
+    params: WorkerParameters,
+    private val newSession: () -> DhlotterySession,
+    newStore: (Context) -> SecureStore,
+) : CoroutineWorker(context, params) {
+
+    constructor(context: Context, params: WorkerParameters) : this(context, params, { DhlotterySession() }, { SecureStore(it) })
 
     private val ctx = applicationContext
     // lazy: 생성(Keystore 접근) 실패가 doWork try 안에서 잡혀 재시도로 흡수되게 (645 crosscheck 포트).
-    private val store by lazy { SecureStore(ctx) }
+    private val store by lazy { newStore(ctx) }
 
     override suspend fun doWork(): Result {
         var result: Result = Result.success()
@@ -138,7 +145,7 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
     private suspend fun executeAutoPurchase() {
         var step = "init"
         try {
-            val session = DhlotterySession()
+            val session = newSession()
             val auth = AuthService(session)
 
             // 자격증명 읽기~회차 기록 = 즉시 구매(AppContainer.instantPurchase)·수동 로그인(계정 전환 커밋)과
