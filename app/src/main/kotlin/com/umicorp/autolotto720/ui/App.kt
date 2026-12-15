@@ -145,6 +145,7 @@ fun AppShell(pendingTab: MutableStateFlow<String?>? = null) {
     val pagerState = rememberPagerState(pageCount = { tabs.size })
     val scope = rememberCoroutineScope()
     var chargeHistoryRequest by remember { mutableIntStateOf(0) }
+    var budgetFocusRequest by remember { mutableIntStateOf(0) }
 
     // 알림 탭 진입: 지정 탭으로 즉시 이동 후 소비 — cold(스플래시 뒤)/warm(onNewIntent) 공용.
     LaunchedEffect(pendingTab) {
@@ -191,12 +192,19 @@ fun AppShell(pendingTab: MutableStateFlow<String?>? = null) {
                     modifier = screenModifier,
                     onNavigateToNumbers = { scope.launch { pagerState.animateScrollToPage(1) } },
                 )
-                1 -> PurchaseSetupScreen(modifier = screenModifier)
+                1 -> PurchaseSetupScreen(
+                    modifier = screenModifier,
+                    onOpenBudgetSettings = {
+                        budgetFocusRequest++
+                        scope.launch { pagerState.animateScrollToPage(3) }
+                    },
+                )
                 2 -> HistoryScreen(modifier = screenModifier, visible = pagerState.currentPage == 2)
                 else -> SettingsScreen(
                     modifier = screenModifier,
                     visible = pagerState.currentPage == 3,
                     chargeHistoryRequest = chargeHistoryRequest,
+                    budgetFocusRequest = budgetFocusRequest,
                     onNavigateToNumbers = { scope.launch { pagerState.animateScrollToPage(1) } },
                 )
             }

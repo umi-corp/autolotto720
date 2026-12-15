@@ -124,8 +124,11 @@ class PurchaseSetupViewModel(private val container: AppContainer) : ViewModel() 
      * 컨테이너의 [AppContainer.saveNumberConfig]가 configMutex로 저장 순서를 직렬화하므로, 빠른 토글에도
      * 디스크가 마지막 토글 상태로 확정된다. 미저장 상태에선 CTA 첫 구매 가드가 결제를 막아 화면≠디스크로 인한 오결제를 차단.
      */
-    suspend fun saveConfigAwait(slots: List<Slot720>, fallback: FallbackPolicy, setMode: Boolean): Boolean =
-        container.saveNumberConfig(slots, fallback, setMode)
+    suspend fun saveConfigAwait(slots: List<Slot720>, fallback: FallbackPolicy, setMode: Boolean, setCount: Int): Boolean =
+        container.saveNumberConfig(slots, fallback, setMode, setCount)
+
+    val dailyBudget = container.dailyBudget
+    val weeklyBudget = container.weeklyBudget
 
     // === 즉시 구매 (저장 버튼 아래 CTA — 645 docs/DESIGN-instant-purchase.md의 720 포트) ===
 
@@ -497,6 +500,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     val balanceAlertThreshold = container.balanceAlertThreshold
     val dailyBudget = container.dailyBudget
     val weeklyBudget = container.weeklyBudget
+    val numberConfig = container.numberConfig
     val language = container.language
     val loggedInUserId = container.loggedInUserId
     val supportDot = container.supportDot

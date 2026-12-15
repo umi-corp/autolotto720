@@ -24,9 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,6 +53,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -383,6 +390,42 @@ fun NotificationOffWarning(autoEnabled: Boolean, modifier: Modifier = Modifier) 
         Spacer(Modifier.height(10.dp))
         OutlinedButton(onClick = { openAppNotificationSettings(context) }, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.buttonOpenNotificationSettings), fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** 경고 카드 — ⚠ 아이콘·문장(polite live region)과 [actionLabel]이 있을 때의 동작 버튼. 번호 탭·설정 예산 경고 공용. */
+@Composable
+fun WarningCard(
+    text: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: () -> Unit = {},
+) {
+    val dark = isSystemInDarkTheme()
+    val container = if (dark) LgWarnContainerDark else LgWarnContainer
+    val content = if (dark) LgOnWarnContainerDark else LgOnWarnContainer
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .background(container)
+            .padding(start = 16.dp, top = 14.dp, end = 12.dp, bottom = if (actionLabel == null) 14.dp else 4.dp),
+    ) {
+        Row(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = content, modifier = Modifier.padding(top = 2.dp).size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(text, color = content, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (actionLabel != null) {
+            TextButton(
+                onClick = onAction,
+                modifier = Modifier.align(Alignment.End),
+                colors = ButtonDefaults.textButtonColors(contentColor = warningInk()),
+            ) {
+                Text(actionLabel, fontWeight = FontWeight.Bold)
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
         }
     }
 }

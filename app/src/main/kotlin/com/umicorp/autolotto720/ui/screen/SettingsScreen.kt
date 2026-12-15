@@ -16,7 +16,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,12 +90,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -109,6 +118,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.umicorp.autolotto720.BuildConfig
 import com.umicorp.autolotto720.R
+import com.umicorp.autolotto720.attemptAmount
+import com.umicorp.autolotto720.data.limitWarning
 import com.umicorp.autolotto720.scheduler.ExactAlarmPermission
 import com.umicorp.autolotto720.ui.appViewModel
 import com.umicorp.autolotto720.ui.theme.LgAmber
@@ -118,6 +129,8 @@ import com.umicorp.autolotto720.ui.theme.LgGreen
 import com.umicorp.autolotto720.ui.theme.LgInk
 import com.umicorp.autolotto720.ui.theme.LgTeal
 import com.umicorp.autolotto720.ui.theme.LgTealInk
+import com.umicorp.autolotto720.ui.theme.LgWarnContainer
+import com.umicorp.autolotto720.ui.theme.LgWarnContainerDark
 import com.umicorp.autolotto720.ui.theme.MotionSpecs
 import com.umicorp.autolotto720.ui.util.canAskNotificationPermission
 import com.umicorp.autolotto720.ui.util.formatNumber
@@ -128,7 +141,9 @@ import com.umicorp.autolotto720.ui.util.openAppNotificationSettings
 import com.umicorp.autolotto720.ui.util.shouldOpenSettingsAfterDenial
 import com.umicorp.autolotto720.ui.vm.SettingsViewModel
 import com.umicorp.autolotto720.ui.vm.SettingsViewModel.LoginState
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * 설정 화면 (원본 settings_screen.dart 1:1).
@@ -147,6 +162,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     visible: Boolean = true,
     chargeHistoryRequest: Int = 0,
+    budgetFocusRequest: Int = 0,
     onNavigateToNumbers: () -> Unit,
 ) {
     val vm: SettingsViewModel = appViewModel()
@@ -166,6 +182,7 @@ fun SettingsScreen(
     val threshold by vm.balanceAlertThreshold.collectAsState()
     val dailyBudget by vm.dailyBudget.collectAsState()
     val weeklyBudget by vm.weeklyBudget.collectAsState()
+    val numberConfig by vm.numberConfig.collectAsState()
     val language by vm.language.collectAsState()
     val loginState by vm.loginState.collectAsState()
     val supportDot by vm.supportDot.collectAsState()
@@ -212,6 +229,21 @@ fun SettingsScreen(
 
     fun toast(resId: Int) = scope.launch { snackbar.showSnackbar(context.getString(resId)) }
 
+    val scrollState = rememberScrollState()
+    var budgetSectionTop by remember { mutableIntStateOf(0) }
+    val budgetPulse = remember { Animatable(0f) }
+    val shownNow by rememberUpdatedState(visible)
+    val budgetWarning = limitWarning(attemptAmount(numberConfig), dailyBudget, weeklyBudget)
+    LaunchedEffect(budgetFocusRequest) {
+        if (budgetFocusRequest == 0) return@LaunchedEffect
+        snapshotFlow { shownNow }.first { it }
+        scrollState.animateScrollTo(budgetSectionTop)
+        budgetPulse.animateTo(1f, tween(300))
+        budgetPulse.animateTo(0f, tween(700))
+    }
+    val pulseColor = if (isSystemInDarkTheme()) LgWarnContainerDark else LgWarnContainer
+    fun Modifier.budgetPulse(on: Boolean) = if (!on) this else drawBehind { drawRect(pulseColor.copy(alpha = budgetPulse.value)) }
+
     Scaffold(
         modifier = modifier.creamPageBackground(),
         containerColor = Color.Transparent,
@@ -234,7 +266,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(inner)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(20.dp),
         ) {
             // ===== 계정 =====
@@ -402,9 +434,10 @@ fun SettingsScreen(
             Spacer(Modifier.height(24.dp))
 
             // ===== 예산 한도 (즉시·예약 구매 공통 지출 가드) =====
+            Spacer(Modifier.onGloballyPositioned { budgetSectionTop = it.positionInParent().y.roundToInt() })
             SettingsSection(stringResource(R.string.sectionBudget)) {
                 ListItem(
-                    modifier = Modifier.clickable { showDailyBudget = true },
+                    modifier = Modifier.budgetPulse(budgetWarning?.daily == true).clickable { showDailyBudget = true },
                     colors = transparentListColors(),
                     leadingContent = { SettingIcon(Icons.Rounded.AccountBalanceWallet, LgGreen) },
                     headlineContent = { Text(stringResource(R.string.budgetDailyLabel), fontWeight = FontWeight.Bold) },
@@ -412,7 +445,7 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 ListItem(
-                    modifier = Modifier.clickable { showWeeklyBudget = true },
+                    modifier = Modifier.budgetPulse(budgetWarning?.round == true).clickable { showWeeklyBudget = true },
                     colors = transparentListColors(),
                     leadingContent = { SettingIcon(Icons.Rounded.AccountBalanceWallet, LgAmber) },
                     headlineContent = { Text(stringResource(R.string.budgetWeeklyLabel), fontWeight = FontWeight.Bold) },
