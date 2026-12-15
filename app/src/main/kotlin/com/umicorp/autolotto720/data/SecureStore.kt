@@ -46,6 +46,8 @@ object SecureKeys {
      *  ponytail: 계정 스코프 없음 — 멀티계정에서 A의 미결 PENDING이 B의 같은 회차 구매를 과차단할 수 있으나
      *  무결제(안전측)라 수용. 빈발 시 userId를 넣어 계정 일치 시에만 차단으로 승급. */
     const val PENDING_PURCHASE = "pending_purchase"
+    /** 예약 구매 진행 기록(JSON, com.umicorp.autolotto720.SetProgress). 재실행 알림 전용. ALL 미포함. */
+    const val SET_PROGRESS = "set_purchase_progress"
 
     const val LAST_AUTO_RUN = "last_auto_run"
 
@@ -253,6 +255,26 @@ class SecureStore internal constructor(context: Context, preferences: SharedPref
     fun setPendingPurchase(json: String): Boolean = prefs.edit().putString(SecureKeys.PENDING_PURCHASE, json).commit()
     /** money-path: commit() 반환으로 해제 성공을 확인 — false면 PENDING이 디스크에 남아 호출부가 "해소됨"으로 보고하면 안 된다. */
     fun clearPendingPurchase(): Boolean = prefs.edit().remove(SecureKeys.PENDING_PURCHASE).commit()
+
+    /**
+     * 세트 1개의 결제 뒤 기록을 **한 Editor·한 commit()으로** 쓴다: 회차 가드([setLastPurchase]와 같은 키) +
+     * 원장 [amount] + PENDING([pending], null이면 삭제) + 진행 기록([progress], null이면 그대로).
+     * false면 아무것도 쓰이지 않았다 — 기존 PENDING이 백업 가드로 남는다.
+     */
+    fun recordSet(round: Int, owner: String, epochDay: Long, amount: Int, pending: String?, progress: String?): Boolean {
+        val ledger = BudgetGuard.record(BudgetGuard.parseLedger(getSpendLedger()), SpendEntry(round, epochDay, amount), epochDay)
+        val e = prefs.edit()
+            .putString(SecureKeys.LAST_PURCHASED_ROUND, round.toString())
+            .putString(SecureKeys.LAST_PURCHASE_OWNER, owner)
+            .putString(SecureKeys.SPEND_LEDGER, BudgetGuard.toJson(ledger))
+        if (pending == null) e.remove(SecureKeys.PENDING_PURCHASE) else e.putString(SecureKeys.PENDING_PURCHASE, pending)
+        if (progress != null) e.putString(SecureKeys.SET_PROGRESS, progress)
+        return e.commit()
+    }
+
+    fun getSetProgress(): String? = read(SecureKeys.SET_PROGRESS)
+
+    fun clearSetProgress(): Boolean = prefs.edit().remove(SecureKeys.SET_PROGRESS).commit()
 
     fun getLastAutoRun(): AutoRunRecord? = AutoRunRecord.fromJson(read(SecureKeys.LAST_AUTO_RUN))
 
