@@ -20,6 +20,7 @@ import com.umicorp.autolotto720.data.LedgerLock
 import com.umicorp.autolotto720.data.LedgerStore
 import com.umicorp.autolotto720.data.LedgerSync
 import com.umicorp.autolotto720.data.NumberConfig720
+import com.umicorp.autolotto720.data.UNIT_PRICE
 import com.umicorp.autolotto720.data.SecureStore
 import com.umicorp.autolotto720.data.Slot720
 import com.umicorp.autolotto720.data.SpendEntry
@@ -1058,11 +1059,11 @@ private const val BUDGET_MAX = 150000
 
 /** 설정 기준 시도 금액(원) — 세트 수×5,000, 슬롯 모드 게임수×1,000. */
 fun attemptAmount(config: NumberConfig720): Int =
-    if (config.setMode) config.setCount * SET_PRICE else config.gameCount * 1000
+    if (config.setMode) config.setCount * SET_PRICE else config.gameCount * UNIT_PRICE.toInt()
 
 /** 추가 구매 시도 금액(원) — 모든조 세트 5,000, 완전자동 게임수×1,000. */
 fun extraAttemptAmount(extraSet: Boolean, autoGames: Int): Int =
-    if (extraSet) SET_PRICE else autoGames * 1000
+    if (extraSet) SET_PRICE else autoGames * UNIT_PRICE.toInt()
 
 /**
  * 구버전 "매수→전부자동" 마이그레이션 산출물 판정(순수) — rev=1이고 수동/반자동 슬롯이 없는 저장본만 정리 대상.
