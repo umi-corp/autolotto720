@@ -24,6 +24,10 @@ class SaveNumberConfigTest {
         assertEquals(4, NumberConfig720.fromJson(undone.toJson())!!.setCount)
     }
 
+    @Test fun `a save without a mode keeps the saved mode`() {
+        assertEquals(true, nextSavedConfig(saved, slots, FallbackPolicy.GIVE_UP, setMode = null, setCount = null).setMode)
+    }
+
     @Test fun `an explicit set count replaces the saved one`() {
         assertEquals(2, nextSavedConfig(saved, slots, FallbackPolicy.GIVE_UP, setMode = true, setCount = 2).setCount)
     }

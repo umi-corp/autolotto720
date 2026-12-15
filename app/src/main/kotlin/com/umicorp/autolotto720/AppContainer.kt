@@ -805,11 +805,10 @@ class AppContainer(context: Context) {
     suspend fun saveNumberConfig(
         slots: List<Slot720>,
         fallback: FallbackPolicy,
-        setMode: Boolean = _numberConfig.value.setMode,
+        setMode: Boolean? = null,
         setCount: Int? = null,
     ): Boolean = configMutex.withLock {
         withContext(Dispatchers.IO) {
-            // 락 안에서 읽어 RMW 직렬화 — setCount=null은 락 안의 저장값을 유지한다(기본 인자는 호출 시점에 평가된다).
             val next = nextSavedConfig(_numberConfig.value, slots, fallback, setMode, setCount)
             val ok = store.setNumberConfig(next.toJson())
             if (ok) {
@@ -1172,6 +1171,6 @@ fun isRoundCoveredByHistory(round: Int, expectedAmount: Int, tickets: List<Ticke
 /** 예산 한도 초과로 결제에 진입하지 못한 경우 — 재시도 유도 금지. 이번 시도 금액과 한도 값만 담고 표시는 UI가 리소스로 매핑. */
 class BudgetExceededException(val attempt: Int, val daily: Int, val weekly: Int) : Exception("budget exceeded")
 
-/** 저장할 다음 설정(순수). revision은 단조 증가하고, [setCount]가 null이면 [current]의 세트 수를 유지한다. */
-fun nextSavedConfig(current: NumberConfig720, slots: List<Slot720>, fallback: FallbackPolicy, setMode: Boolean, setCount: Int?): NumberConfig720 =
-    NumberConfig720(slots, fallback, NumberConfig720.CURRENT_SCHEMA, current.revision + 1, setMode, setCount ?: current.setCount)
+/** 저장할 다음 설정(순수). revision은 단조 증가하고, [setMode]·[setCount]가 null이면 [current]의 값을 유지한다. */
+fun nextSavedConfig(current: NumberConfig720, slots: List<Slot720>, fallback: FallbackPolicy, setMode: Boolean?, setCount: Int?): NumberConfig720 =
+    NumberConfig720(slots, fallback, NumberConfig720.CURRENT_SCHEMA, current.revision + 1, setMode ?: current.setMode, setCount ?: current.setCount)
