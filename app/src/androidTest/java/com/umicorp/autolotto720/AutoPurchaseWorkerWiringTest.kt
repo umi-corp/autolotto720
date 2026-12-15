@@ -59,15 +59,7 @@ class AutoPurchaseWorkerWiringTest {
         store.setWeeklyBudget(perRound)
     }
 
-    private fun runWorker(): ListenableWorker.Result = runBlocking {
-        TestListenableWorkerBuilder<AutoPurchaseWorker>(context)
-            .setWorkerFactory(object : WorkerFactory() {
-                override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters) =
-                    AutoPurchaseWorker(appContext, workerParameters, fake::session) { store }
-            })
-            .build()
-            .doWork()
-    }
+    private fun runWorker() = runAutoPurchase(context, fake, store)
 
     private fun spentThisRound() = BudgetGuard.spentInRound(BudgetGuard.parseLedger(store.getSpendLedger()), round)
 
@@ -124,4 +116,15 @@ class AutoPurchaseWorkerWiringTest {
         assertEquals(5_000, spentThisRound())
         assertEquals("⚠️ AutoLotto720 partial purchase", posted().title)
     }
+}
+
+/** 예약 구매 워커 한 번을 [fake] 서버와 [store]로 돌린다. */
+fun runAutoPurchase(context: Context, fake: FakeDhlottery, store: SecureStore): ListenableWorker.Result = runBlocking {
+    TestListenableWorkerBuilder<AutoPurchaseWorker>(context)
+        .setWorkerFactory(object : WorkerFactory() {
+            override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters) =
+                AutoPurchaseWorker(appContext, workerParameters, fake::session) { store }
+        })
+        .build()
+        .doWork()
 }
