@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.time.Clock
 import java.time.OffsetDateTime
 import java.time.ZonedDateTime
 import java.util.Locale
@@ -511,6 +512,7 @@ class AppContainer(context: Context) {
      * [extraSet]=true면 모든조 세트(₩5,000, 새 자동번호), false면 완전자동 [autoGames]게임 — 둘 다 저장
      * 수동번호를 재사용하지 않아 첫 구매와 중복되지 않는다. 세션 만료 대비 매번 재로그인(워커 패턴). 성공 응답
      * 관측 즉시 성공 확정 — 회차+계정 기록 실패가 성공 결과를 가리면 재시도를 오유도하므로 runCatching. 잔액 갱신은 락 밖(실패 무시).
+     * 세트 모드(첫 구매는 저장한 세트 수, 추가 구매는 1세트)는 [instantBuySets]로 사고 세트 시작마다 [onSetStart]를 부른다.
      */
     suspend fun instantPurchase(
         extra: Boolean,
@@ -518,6 +520,7 @@ class AppContainer(context: Context) {
         autoGames: Int,
         config: NumberConfig720?,
         extraSet: Boolean = false,
+        onSetStart: (set: Int, sets: Int) -> Unit = { _, _ -> },
     ): PurchaseResult720? {
         // 방어적 kill switch — 워커와 대칭(F2). 계약이 깨져 게이트를 내리면 실결제 경로를 CTA 게이트와 이중으로 막는다.
         check(Feature720.PURCHASE_ENABLED) { "instant purchase is gated off" }
@@ -571,17 +574,34 @@ class AppContainer(context: Context) {
             }
 
             // ② 예산 가드 — 결제 진입 전, 미결 PENDING까지 더해 일/회차 한도를 검사(초과 시 미결제·미기록·미커밋).
-            val attempt = if (extra) extraAttemptAmount(extraSet, autoGames) else attemptAmount(requireNotNull(config) { "구매할 게임 설정이 없습니다." })
             val today = java.time.LocalDate.now(Round720.KST).toEpochDay()
             val ledger = BudgetGuard.parseLedger(store.getSpendLedger())
-            if (!BudgetGuard.check(ledger, today, round, attempt, store.getDailyBudget(), store.getWeeklyBudget(), pending)) {
-                throw BudgetExceededException(store.getDailyBudget(), store.getWeeklyBudget())
-            }
+            val attempt = instantAttempt(
+                extra, extraSet, autoGames, config, ledger, today, round, store.getDailyBudget(), store.getWeeklyBudget(), pending,
+            )
 
             // 위 PENDING 블록은 throw나 return으로만 빠져나가므로 여기 도달했다면 아직 로그인 전이다.
             purchaseAuth.login(id, pw)                              // 세션 만료 대비 매번 재로그인(워커 패턴)
 
             val svc = PurchaseService720(purchaseAuth, purchaseSession)
+            val sets = instantSetCount(extra, extraSet, config)
+            if (sets != null) {
+                val r = instantBuySets(
+                    sets, round, today, id, store, ledger, Clock.system(Round720.KST),
+                    purchase = { setConfig, setRound -> svc.purchase(setConfig, setRound) },
+                    balance = { purchaseAuth.getBalance() },
+                    history = { recentTickets(purchaseSession) },
+                    onSetStart = onSetStart,
+                )
+                withContext(NonCancellable) {
+                    _lastPurchasedRound.value = round
+                    if (r.recordFailed) {
+                        runCatching { setAutoEnabled(false) }
+                        throw PurchaseRecordFailedException(r)
+                    }
+                }
+                return@withLock r
+            }
             val cfg = if (extra) null else requireNotNull(config) { "구매할 게임 설정이 없습니다." }
 
             // connPro 진입 전 선기록(round·epochDay·amount) — 결과 불명·프로세스 사망 시 이 회차 재결제 차단.
@@ -1169,8 +1189,8 @@ fun isRoundCoveredByHistory(round: Int, expectedAmount: Int, tickets: List<Ticke
     return serverAmount > 0 && serverAmount >= expectedAmount
 }
 
-/** 예산 한도 초과로 결제에 진입하지 못한 경우 — 재시도 유도 금지. daily/weekly 값만 담고 표시는 UI가 리소스로 매핑. */
-class BudgetExceededException(val daily: Int, val weekly: Int) : Exception("budget exceeded")
+/** 예산 한도 초과로 결제에 진입하지 못한 경우 — 재시도 유도 금지. 이번 시도 금액과 한도 값만 담고 표시는 UI가 리소스로 매핑. */
+class BudgetExceededException(val attempt: Int, val daily: Int, val weekly: Int) : Exception("budget exceeded")
 
 /** 저장할 다음 설정(순수). revision은 단조 증가하고, [setCount]가 null이면 [current]의 세트 수를 유지한다. */
 fun nextSavedConfig(current: NumberConfig720, slots: List<Slot720>, fallback: FallbackPolicy, setMode: Boolean, setCount: Int?): NumberConfig720 =
