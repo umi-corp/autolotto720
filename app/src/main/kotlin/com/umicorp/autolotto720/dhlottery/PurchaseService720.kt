@@ -426,7 +426,35 @@ data class PurchaseResult720(
      * 같은 회차의 이전 구매와 이번 시도를 구분할 수 없다. 화면은 이 플래그로 문구를 갈라 오해를 막는다.
      */
     val confirmedByHistory: Boolean = false,
+    /** 여러 세트 구매에서 요청한 세트 수. */
+    val requestedSets: Int = 1,
+    /** 세트 구매가 멈춘 이유. null이면 멈춤 없이 끝났다. */
+    val stop: SetStop? = null,
+    /** 결제 뒤 기록 commit이 실패했다 — 예약 자동 구매를 끄고 PENDING을 백업 가드로 남겨야 한다. */
+    val recordFailed: Boolean = false,
 )
 
 /** 다게임 구매 중단 — [failedGames]=결제되지 않은 게임 수(실패 게임 + 미시도 잔여), [cause]=첫 실패 원인. */
 data class PartialFailure(val failedGames: Int, val cause: Exception)
+
+/** 여러 세트 구매가 세트 [set] 또는 그 앞에서 멈춘 이유. 멈춘 뒤 그 회차의 뒤 세트는 사지 않는다. */
+sealed interface SetStop {
+    /** 결제 전 서버 거절(번호 배정·주문 단계). 그 세트는 원장에 없다. */
+    data class Rejected(val cause: Exception) : SetStop
+    /** 세트 직전 잔액이 5,000원 미만 — 보내지 않았다. 거절로 다룬다. */
+    data object BalanceLow : SetStop
+    /** 세트 직전 잔액 조회 실패 — 보내지 않았다. */
+    data object BalanceUnknown : SetStop
+    /** 세트 직전 PENDING 선기록 실패 — 보내지 않았다. */
+    data object PendingWriteFailed : SetStop
+    /** 결제 결과 불명. 원장에 기록하고 PENDING을 남겼다. */
+    data class Unknown(val set: Int, val cause: Exception) : SetStop
+    /** 세트 안 부분 완료(1~4매). 원장에 기록하고 PENDING을 남겼다. */
+    data class InSetPartial(val set: Int) : SetStop
+    /** 세트 사이 판매 마감 또는 회차 경계 — 보내지 않았다. */
+    data object SalesClosed : SetStop
+    /** 세트 사이 호출자 취소 — 보내지 않았다. */
+    data object Interrupted : SetStop
+    /** 5매 확정 세트의 기록 commit 실패. */
+    data object RecordFailed : SetStop
+}

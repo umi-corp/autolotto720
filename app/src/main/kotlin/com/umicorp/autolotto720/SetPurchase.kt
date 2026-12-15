@@ -1,16 +1,76 @@
 package com.umicorp.autolotto720
 
 import com.umicorp.autolotto720.data.NumberConfig720
+import com.umicorp.autolotto720.data.SecureStore
+import com.umicorp.autolotto720.data.Ticket720
+import com.umicorp.autolotto720.dhlottery.PartialFailure
+import com.umicorp.autolotto720.dhlottery.PurchaseResult720
+import com.umicorp.autolotto720.dhlottery.SetStop
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Clock
 
 /** 모든조 세트 1개(5개 조 × 1,000원). */
 const val SET_PRICE = 5000
 
-/**
- * 예약 구매 진행 기록 — [sets]세트 중 [done]세트를 확정했고 그 번호가 [numbers]다.
- * 재실행 알림 전용이다. 구매 판단은 이 기록을 읽지 않는다.
- */
+/** 세트 1의 PENDING 선기록 실패 — 아무것도 보내지 않았다. 호출부는 재시도 가능한 결제 준비 실패로 다룬다. */
+class PendingWriteFailedException : Exception("결제 준비에 실패했습니다. 다시 시도해주세요.")
+
+/** 세트 1 결과 불명. 메시지는 원인 그대로다. [recorded]=회차 가드·원장·PENDING(원장 반영) commit 성공 여부. */
+class SetResultUnknownException(cause: Exception, val recorded: Boolean) : Exception(cause.message ?: cause.toString(), cause)
+
+suspend fun buySets(
+    count: Int,
+    round: Int,
+    epochDay: Long,
+    owner: String,
+    store: SecureStore,
+    clock: Clock,
+    purchase: suspend (NumberConfig720, Int) -> PurchaseResult720,
+    balance: suspend () -> Int?,
+    writeProgress: Boolean = false,
+    onSetStart: (set: Int, sets: Int) -> Unit = { _, _ -> },
+): PurchaseResult720 {
+    require(count in 1..NumberConfig720.MAX_SET_COUNT) { "세트 수는 1~${NumberConfig720.MAX_SET_COUNT}여야 합니다: $count" }
+    val paid = mutableListOf<Ticket720>()
+    var amount = 0
+    fun result(stop: SetStop?, recordFailed: Boolean = false, partial: PartialFailure? = null) =
+        PurchaseResult720(round, paid.toList(), amount, partial, requestedSets = count, stop = stop, recordFailed = recordFailed)
+    fun record(pending: String?): Boolean =
+        runCatching { store.recordSet(round, owner, epochDay, SET_PRICE, pending, progress = null) }.getOrDefault(false)
+    val pendingInLedger = pendingJson(round, epochDay, SET_PRICE, ledgerOk = true, owner = owner)
+
+    for (set in 1..count) {
+        if (set >= 2) {
+            val b = balance()
+            if (b == null || b < SET_PRICE) break
+        }
+        onSetStart(set, count)
+        if (!runCatching { store.setPendingPurchase(pendingJson(round, epochDay, SET_PRICE, owner = owner)) }.getOrDefault(false)) {
+            throw PendingWriteFailedException()
+        }
+        val r = try {
+            purchase(NumberConfig720.empty().copy(setMode = true), round)
+        } catch (e: Exception) {
+            when (classifyPurchaseFailure(e)) {
+                is PurchaseFailure.Rejected -> {
+                    runCatching { store.clearPendingPurchase() }
+                    throw e
+                }
+                is PurchaseFailure.Unknown -> throw SetResultUnknownException(e, recorded = record(pendingInLedger))
+            }
+        }
+        paid += r.tickets
+        amount += r.amount
+        if (r.tickets.size < 5 || r.partialFailure != null) {
+            return result(SetStop.InSetPartial(set), recordFailed = !record(pendingInLedger), partial = r.partialFailure)
+        }
+        record(null)
+    }
+    return result(null)
+}
+
+/** 예약 구매 진행 기록(재실행 알림 전용) — [sets]세트 중 [done]세트를 확정했고 그 번호가 [numbers]다. */
 data class SetProgress(val round: Int, val owner: String, val sets: Int, val done: Int, val numbers: List<String>) {
     init {
         require(round > 0 && owner.isNotBlank() && sets in 2..NumberConfig720.MAX_SET_COUNT && done in 1..sets)
