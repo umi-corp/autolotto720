@@ -16,6 +16,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -87,15 +90,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
@@ -109,6 +120,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.umicorp.autolotto720.BuildConfig
 import com.umicorp.autolotto720.R
+import com.umicorp.autolotto720.attemptAmount
+import com.umicorp.autolotto720.data.NumberConfig720
+import com.umicorp.autolotto720.data.limitWarning
 import com.umicorp.autolotto720.scheduler.ExactAlarmPermission
 import com.umicorp.autolotto720.ui.appViewModel
 import com.umicorp.autolotto720.ui.theme.LgAmber
@@ -128,7 +142,9 @@ import com.umicorp.autolotto720.ui.util.openAppNotificationSettings
 import com.umicorp.autolotto720.ui.util.shouldOpenSettingsAfterDenial
 import com.umicorp.autolotto720.ui.vm.SettingsViewModel
 import com.umicorp.autolotto720.ui.vm.SettingsViewModel.LoginState
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * 설정 화면 (원본 settings_screen.dart 1:1).
@@ -147,6 +163,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     visible: Boolean = true,
     chargeHistoryRequest: Int = 0,
+    budgetFocusRequest: Int = 0,
     onNavigateToNumbers: () -> Unit,
 ) {
     val vm: SettingsViewModel = appViewModel()
@@ -158,7 +175,6 @@ fun SettingsScreen(
     val balance by vm.balance.collectAsState()
     val loggedInUserId by vm.loggedInUserId.collectAsState()
     val autoEnabled by vm.autoEnabled.collectAsState()
-    val autoGames by vm.autoGames.collectAsState()
     val day by vm.autoPurchaseDay.collectAsState()
     val hour by vm.autoPurchaseHour.collectAsState()
     val minute by vm.autoPurchaseMinute.collectAsState()
@@ -166,6 +182,7 @@ fun SettingsScreen(
     val threshold by vm.balanceAlertThreshold.collectAsState()
     val dailyBudget by vm.dailyBudget.collectAsState()
     val weeklyBudget by vm.weeklyBudget.collectAsState()
+    val numberConfig by vm.numberConfig.collectAsState()
     val language by vm.language.collectAsState()
     val loginState by vm.loginState.collectAsState()
     val supportDot by vm.supportDot.collectAsState()
@@ -212,6 +229,22 @@ fun SettingsScreen(
 
     fun toast(resId: Int) = scope.launch { snackbar.showSnackbar(context.getString(resId)) }
 
+    val scrollState = rememberScrollState()
+    var budgetSectionTop by remember { mutableIntStateOf(0) }
+    val pulseAlpha = remember { Animatable(0f) }
+    val shownNow by rememberUpdatedState(visible)
+    val numbersTotal = attemptAmount(numberConfig)
+    val budgetWarning = limitWarning(numbersTotal, dailyBudget, weeklyBudget)
+    LaunchedEffect(budgetFocusRequest) {
+        if (budgetFocusRequest == 0) return@LaunchedEffect
+        snapshotFlow { shownNow }.first { it }
+        scrollState.animateScrollTo(budgetSectionTop)
+        pulseAlpha.animateTo(1f, tween(300))
+        pulseAlpha.animateTo(0f, tween(700))
+    }
+    val pulseColor = warningContainer()
+    fun Modifier.budgetPulse(on: Boolean) = if (!on) this else drawBehind { drawRect(pulseColor.copy(alpha = pulseAlpha.value)) }
+
     Scaffold(
         modifier = modifier.creamPageBackground(),
         containerColor = Color.Transparent,
@@ -234,7 +267,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(inner)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(20.dp),
         ) {
             // ===== 계정 =====
@@ -322,19 +355,7 @@ fun SettingsScreen(
                 NotificationOffWarning(autoEnabled, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 if (autoEnabled) {
                     HorizontalDivider()
-                    ListItem(
-                        modifier = Modifier.clickable { onNavigateToNumbers() },
-                        colors = transparentListColors(),
-                        leadingContent = { SettingIcon(Icons.Rounded.ConfirmationNumber, LgGold) },
-                        headlineContent = { Text(stringResource(R.string.gamesConfigured, autoGames), fontWeight = FontWeight.Bold) },
-                        supportingContent = {
-                            Text(
-                                if (autoGames > 0) stringResource(R.string.hintChangeInNumberTab)
-                                else stringResource(R.string.hintSetupGamesInNumberTab),
-                            )
-                        },
-                        trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    )
+                    AutoGamesRow(config = numberConfig, onClick = onNavigateToNumbers)
                     HorizontalDivider()
                     // 구매 요일(원본 DropdownButton<int>). day: 1=월 .. 7=일.
                     val dayNames = localizedDayNames()
@@ -402,22 +423,25 @@ fun SettingsScreen(
             Spacer(Modifier.height(24.dp))
 
             // ===== 예산 한도 (즉시·예약 구매 공통 지출 가드) =====
+            Spacer(Modifier.onPlaced { budgetSectionTop = it.positionInParent().y.roundToInt() })
             SettingsSection(stringResource(R.string.sectionBudget)) {
                 ListItem(
-                    modifier = Modifier.clickable { showDailyBudget = true },
+                    modifier = Modifier.budgetPulse(budgetWarning?.overDaily == true).clickable { showDailyBudget = true },
                     colors = transparentListColors(),
                     leadingContent = { SettingIcon(Icons.Rounded.AccountBalanceWallet, LgGreen) },
                     headlineContent = { Text(stringResource(R.string.budgetDailyLabel), fontWeight = FontWeight.Bold) },
-                    trailingContent = { Text("₩${formatNumber(dailyBudget)}", fontWeight = FontWeight.SemiBold) },
+                    trailingContent = { LimitAmount(dailyBudget, short = budgetWarning?.overDaily == true, warningTag = TAG_DAILY_LIMIT_WARNING) },
                 )
                 HorizontalDivider()
                 ListItem(
-                    modifier = Modifier.clickable { showWeeklyBudget = true },
+                    modifier = Modifier.budgetPulse(budgetWarning?.overRound == true).clickable { showWeeklyBudget = true },
                     colors = transparentListColors(),
                     leadingContent = { SettingIcon(Icons.Rounded.AccountBalanceWallet, LgAmber) },
                     headlineContent = { Text(stringResource(R.string.budgetWeeklyLabel), fontWeight = FontWeight.Bold) },
-                    trailingContent = { Text("₩${formatNumber(weeklyBudget)}", fontWeight = FontWeight.SemiBold) },
+                    trailingContent = { LimitAmount(weeklyBudget, short = budgetWarning?.overRound == true, warningTag = TAG_ROUND_LIMIT_WARNING) },
                 )
+                HorizontalDivider()
+                BudgetLimitNote(total = numbersTotal, overLimit = budgetWarning != null, onNavigateToNumbers = onNavigateToNumbers)
             }
             Spacer(Modifier.height(24.dp))
 
@@ -632,6 +656,7 @@ fun SettingsScreen(
         BudgetDialog(
             title = stringResource(R.string.budgetDailyLabel),
             initial = dailyBudget,
+            numbersTotal = numbersTotal,
             onDismiss = { showDailyBudget = false },
             onConfirm = { v -> vm.setDailyBudget(v); showDailyBudget = false },
         )
@@ -640,6 +665,7 @@ fun SettingsScreen(
         BudgetDialog(
             title = stringResource(R.string.budgetWeeklyLabel),
             initial = weeklyBudget,
+            numbersTotal = numbersTotal,
             onDismiss = { showWeeklyBudget = false },
             onConfirm = { v -> vm.setWeeklyBudget(v); showWeeklyBudget = false },
         )
@@ -657,6 +683,115 @@ private fun SettingsSection(title: String, content: @Composable () -> Unit) {
     SectionCard(contentPadding = PaddingValues(vertical = 4.dp)) {
         Column(Modifier.animateContentSize(animationSpec = MotionSpecs.gentle())) { content() }
     }
+}
+
+/** 자동 구매 행의 번호 탭 설정 요약 — 세트 모드는 세트 수, 슬롯 모드는 게임 수. */
+@Composable
+internal fun AutoGamesRow(config: NumberConfig720, onClick: () -> Unit) {
+    ListItem(
+        modifier = Modifier.clickable(onClick = onClick),
+        colors = transparentListColors(),
+        leadingContent = { SettingIcon(Icons.Rounded.ConfirmationNumber, LgGold) },
+        headlineContent = {
+            Text(
+                if (config.setMode) stringResource(R.string.setsConfigured, config.setCount)
+                else stringResource(R.string.gamesConfigured, config.gameCount),
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        supportingContent = {
+            Text(
+                if (config.gameCount > 0) stringResource(R.string.hintChangeInNumberTab)
+                else stringResource(R.string.hintSetupGamesInNumberTab),
+            )
+        },
+        trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+    )
+}
+
+internal const val TAG_DAILY_LIMIT_WARNING = "dailyLimitWarning"
+internal const val TAG_ROUND_LIMIT_WARNING = "roundLimitWarning"
+
+/** 한도 행 금액 — 번호 탭 합계보다 작은 한도([short])는 ⚠와 경고색. */
+@Composable
+private fun LimitAmount(won: Int, short: Boolean, warningTag: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (short) {
+            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = warningInk(), modifier = Modifier.testTag(warningTag).size(18.dp))
+            Spacer(Modifier.width(4.dp))
+        }
+        Text("₩${formatNumber(won)}", fontWeight = FontWeight.SemiBold, color = if (short) warningInk() else Color.Unspecified)
+    }
+}
+
+/**
+ * 예산 한도 섹션 맨 아래 설명 — 한도의 뜻과 번호 탭에 저장된 회차당 합계(없으면 번호 탭 안내), 번호 탭 버튼.
+ * 합계가 한도를 넘으면([overLimit]) 합계 줄이 경고 카드가 된다. 설명과 합계 줄은 화면 읽기에서 한 덩어리다.
+ */
+@Composable
+internal fun BudgetLimitNote(total: Int, overLimit: Boolean, onNavigateToNumbers: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Text(
+            stringResource(R.string.budgetLimitNote),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        SentenceWithTrailingButton(
+            sentence = {
+                if (overLimit) {
+                    WarningCard(stringResource(R.string.budgetCurrentOverLimit, formatNumber(total)))
+                } else {
+                    Text(
+                        if (total == 0) stringResource(R.string.budgetCurrentSettingEmpty)
+                        else stringResource(R.string.budgetCurrentSetting, formatNumber(total)),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            button = { NumbersTabButton(onNavigateToNumbers) },
+        )
+    }
+}
+
+/** 문장 오른쪽에 버튼을 두고, 한 줄에 함께 들어가지 않으면 버튼을 문장 아래 오른쪽으로 내린다. 문장 폭은 버튼 때문에 줄지 않는다. */
+@Composable
+private fun SentenceWithTrailingButton(sentence: @Composable () -> Unit, button: @Composable () -> Unit) {
+    Layout(contents = listOf(sentence, button)) { (sentenceMeasurables, buttonMeasurables), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val text = sentenceMeasurables.single().measure(loose)
+        val action = buttonMeasurables.single().measure(loose)
+        val width = constraints.maxWidth
+        val inline = text.width + action.width <= width
+        val height = if (inline) maxOf(text.height, action.height) else text.height + action.height
+        layout(width, height) {
+            if (inline) {
+                text.place(0, (height - text.height) / 2)
+                action.place(width - action.width, (height - action.height) / 2)
+            } else {
+                text.place(0, 0)
+                action.place(width - action.width, text.height)
+            }
+        }
+    }
+}
+
+/** 번호 탭으로 가는 글자 버튼 — 화면 읽기 이름은 이동 문장(cdGoToNumbersTab). */
+@Composable
+private fun NumbersTabButton(onClick: () -> Unit) {
+    val name = stringResource(R.string.cdGoToNumbersTab)
+    ChevronTextButton(
+        stringResource(R.string.buttonNumbersTab),
+        onClick,
+        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = name },
+        contentPadding = PaddingValues(start = 12.dp, top = 8.dp, end = 0.dp, bottom = 8.dp),
+    )
 }
 
 /** ListItem 컨테이너 투명 — 부모 카드색이 비치게(섹션 묶음 룩). */
@@ -875,7 +1010,7 @@ private fun ThresholdDialog(initial: Int, onDismiss: () -> Unit, onConfirm: (Int
 
 /** 예산 한도 입력 — 1,000원 단위·1,000~150,000 범위. 확정 시 [coerceBudget]로 반올림·클램프. */
 @Composable
-private fun BudgetDialog(title: String, initial: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
+private fun BudgetDialog(title: String, initial: Int, numbersTotal: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
     var text by remember { mutableStateOf(initial.toString()) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -886,6 +1021,7 @@ private fun BudgetDialog(title: String, initial: Int, onDismiss: () -> Unit, onC
                 onValueChange = { text = it.filter(Char::isDigit) },
                 label = { Text(stringResource(R.string.thresholdInputHint)) },
                 prefix = { Text("₩ ") },
+                supportingText = { Text(stringResource(R.string.budgetDialogNumbersTotal, formatNumber(numbersTotal))) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),

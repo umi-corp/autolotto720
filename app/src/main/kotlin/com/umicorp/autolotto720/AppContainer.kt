@@ -20,6 +20,7 @@ import com.umicorp.autolotto720.data.LedgerLock
 import com.umicorp.autolotto720.data.LedgerStore
 import com.umicorp.autolotto720.data.LedgerSync
 import com.umicorp.autolotto720.data.NumberConfig720
+import com.umicorp.autolotto720.data.UNIT_PRICE
 import com.umicorp.autolotto720.data.SecureStore
 import com.umicorp.autolotto720.data.Slot720
 import com.umicorp.autolotto720.data.SpendEntry
@@ -61,6 +62,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.time.Clock
 import java.time.OffsetDateTime
 import java.time.ZonedDateTime
 import java.util.Locale
@@ -79,18 +81,22 @@ import kotlin.coroutines.cancellation.CancellationException
  * 백그라운드 알람 콜백은 위젯/플로우 접근 없이 SecureStore를 raw 키로 직접 읽으므로, 백그라운드가
  * 필요로 하는 값은 반드시 SecureStore에도 영속해야 한다. 그 양방향 쓰기를 이 클래스의 setter들이 일원화한다.
  */
-class AppContainer(context: Context) {
+class AppContainer internal constructor(
+    context: Context,
+    val store: SecureStore,
+    private val newSession: () -> DhlotterySession,
+) {
+    constructor(context: Context) : this(context, SecureStore(context.applicationContext), { DhlotterySession() })
 
     private val appContext: Context = context.applicationContext
 
     // === 공유 서비스 ===
-    val store = SecureStore(appContext)
-    val session = DhlotterySession()
+    val session = newSession()
     val auth = AuthService(session)
     val scheduler = AlarmScheduler(appContext)
 
     // === 720 서비스 ===
-    val resultService720 = ResultService720()
+    val resultService720 = ResultService720(newSession())
     val historyService720 = HistoryService720(session, resultService720)
     val ledgerStore = LedgerStore(File(appContext.filesDir, "ledger"), "720")
 
@@ -104,9 +110,6 @@ class AppContainer(context: Context) {
 
     private val _autoEnabled = MutableStateFlow(false)
     val autoEnabled: StateFlow<Boolean> = _autoEnabled.asStateFlow()
-
-    private val _autoGames = MutableStateFlow(0)
-    val autoGames: StateFlow<Int> = _autoGames.asStateFlow()
 
     // "번호" 탭 설정(5슬롯 sealed 상태·폴백정책). 화면 하이드레이션의 단일 출처.
     private val _numberConfig = MutableStateFlow(NumberConfig720.empty())
@@ -185,7 +188,6 @@ class AppContainer(context: Context) {
     /** SecureStore → 플로우. 네트워크 없음. 전 키를 먼저 읽고 일괄 반영(부분 하이드레이션 방지). */
     private suspend fun loadSettings() = withContext(Dispatchers.IO) {
         val autoEnabled = store.getAutoEnabled()
-        val autoGames = store.getAutoGames()
         val numberConfig = loadNumberConfig()
         val day = store.getAutoPurchaseDay()
         val hour = store.getAutoPurchaseHour()
@@ -207,7 +209,6 @@ class AppContainer(context: Context) {
             store.setLastPurchase(recordedRound, currentUser!!)
 
         _autoEnabled.value = autoEnabled
-        _autoGames.value = autoGames
         _numberConfig.value = numberConfig
         _autoPurchaseDay.value = day
         _autoPurchaseHour.value = hour
@@ -511,6 +512,7 @@ class AppContainer(context: Context) {
      * [extraSet]=true면 모든조 세트(₩5,000, 새 자동번호), false면 완전자동 [autoGames]게임 — 둘 다 저장
      * 수동번호를 재사용하지 않아 첫 구매와 중복되지 않는다. 세션 만료 대비 매번 재로그인(워커 패턴). 성공 응답
      * 관측 즉시 성공 확정 — 회차+계정 기록 실패가 성공 결과를 가리면 재시도를 오유도하므로 runCatching. 잔액 갱신은 락 밖(실패 무시).
+     * 세트 모드(첫 구매는 저장한 세트 수, 추가 구매는 1세트)는 [instantBuySets]로 사고 세트 시작마다 [onSetStart]를 부른다.
      */
     suspend fun instantPurchase(
         extra: Boolean,
@@ -518,12 +520,13 @@ class AppContainer(context: Context) {
         autoGames: Int,
         config: NumberConfig720?,
         extraSet: Boolean = false,
+        onSetStart: (set: Int, sets: Int) -> Unit = { _, _ -> },
     ): PurchaseResult720? {
         // 방어적 kill switch — 워커와 대칭(F2). 계약이 깨져 게이트를 내리면 실결제 경로를 CTA 게이트와 이중으로 막는다.
         check(Feature720.PURCHASE_ENABLED) { "instant purchase is gated off" }
         // 즉시 구매 전용 세션(F5) — 공유 auth/session은 수동 login()/logout()이 PurchaseLock 밖에서 변이하므로
         // 구매 중 세션이 덮일 수 있다. 워커와 동일하게 자체 세션으로 격리해 경합을 원천 차단한다.
-        val purchaseSession = DhlotterySession()
+        val purchaseSession = newSession()
         val purchaseAuth = AuthService(purchaseSession)
         val result = PurchaseLock.mutex.withLock {
             // 락 대기 중 판매 마감·회차 경계를 넘었을 수 있어 게이트 전부를 락 안에서 재평가.
@@ -571,17 +574,35 @@ class AppContainer(context: Context) {
             }
 
             // ② 예산 가드 — 결제 진입 전, 미결 PENDING까지 더해 일/회차 한도를 검사(초과 시 미결제·미기록·미커밋).
-            val attempt = if (extra) extraAttemptAmount(extraSet, autoGames) else attemptAmount(requireNotNull(config) { "구매할 게임 설정이 없습니다." })
             val today = java.time.LocalDate.now(Round720.KST).toEpochDay()
             val ledger = BudgetGuard.parseLedger(store.getSpendLedger())
-            if (!BudgetGuard.check(ledger, today, round, attempt, store.getDailyBudget(), store.getWeeklyBudget(), pending)) {
-                throw BudgetExceededException(store.getDailyBudget(), store.getWeeklyBudget())
-            }
+            val attempt = instantAttempt(
+                extra = extra, extraSet = extraSet, autoGames = autoGames, config = config, ledger = ledger, today = today,
+                round = round, daily = store.getDailyBudget(), weekly = store.getWeeklyBudget(), pending = pending,
+            )
 
             // 위 PENDING 블록은 throw나 return으로만 빠져나가므로 여기 도달했다면 아직 로그인 전이다.
             purchaseAuth.login(id, pw)                              // 세션 만료 대비 매번 재로그인(워커 패턴)
 
             val svc = PurchaseService720(purchaseAuth, purchaseSession)
+            val sets = instantSetCount(extra, extraSet, config)
+            if (sets != null) {
+                val r = instantBuySets(
+                    sets, round, today, id, store, ledger, Clock.system(Round720.KST),
+                    purchase = { setConfig, setRound -> svc.purchase(setConfig, setRound) },
+                    balance = { purchaseAuth.getBalance() },
+                    history = { recentTickets(purchaseSession) },
+                    onSetStart = onSetStart,
+                )
+                withContext(NonCancellable) {
+                    _lastPurchasedRound.value = round
+                    if (r.recordFailed) {
+                        runCatching { setAutoEnabled(false) }
+                        throw PurchaseRecordFailedException(r)
+                    }
+                }
+                return@withLock r
+            }
             val cfg = if (extra) null else requireNotNull(config) { "구매할 게임 설정이 없습니다." }
 
             // connPro 진입 전 선기록(round·epochDay·amount) — 결과 불명·프로세스 사망 시 이 회차 재결제 차단.
@@ -591,14 +612,8 @@ class AppContainer(context: Context) {
             }
 
             val r = try {
-                // 추가 구매: 세트면 모든조 세트(SA·새 자동번호 5매), 아니면 완전자동 N게임 — 둘 다 저장 수동번호 미사용(중복 구매 방지).
-                // round 주입(TOCTOU 제거). 세트 config는 setMode만 보므로 빈 config에 플래그만 세운다(purchaseSet은 슬롯 무시).
-                if (extra) {
-                    if (extraSet) svc.purchase(NumberConfig720.empty().copy(setMode = true), round = round)
-                    else svc.purchase(games = autoGames, round = round)
-                } else {
-                    svc.purchase(cfg!!, round = round)
-                }
+                // 추가 구매: 완전자동 N게임 — 저장 수동번호 미사용(중복 구매 방지). round 주입(TOCTOU 제거).
+                if (extra) svc.purchase(games = autoGames, round = round) else svc.purchase(cfg!!, round = round)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e             // 취소는 재래핑 금지(구조적 동시성, F1)
                 // 720 서비스는 결과 불명도 DhlotteryException으로 던진다 — 오분류는 중복 결제 위험(F14로 분리).
@@ -765,11 +780,6 @@ class AppContainer(context: Context) {
         }
     }
 
-    suspend fun setAutoGames(n: Int) = withContext(Dispatchers.IO) {
-        _autoGames.value = n
-        store.setAutoGames(n)
-    }
-
     // === "번호" 탭 설정 (§10 마이그레이션·§3 sanitize) ===
 
     /**
@@ -789,7 +799,7 @@ class AppContainer(context: Context) {
     }
 
     /**
-     * committed 5슬롯+폴백정책 영속화. revision은 단조 증가(원복해도 신규). 게임 수(autoGames)도 함께 반영.
+     * committed 5슬롯+폴백정책 영속화. revision은 단조 증가(원복해도 신규).
      * **저장이 구매를 무장하지 않는다** — autoEnabled/게이트/동의는 건드리지 않는다(설계 §9, 안전조건).
      *
      * [configMutex]를 **IO 전환 전에** 잡아(호출자가 Main.immediate에서 순차 launch하므로) launch 순서=저장 순서를
@@ -800,23 +810,14 @@ class AppContainer(context: Context) {
     suspend fun saveNumberConfig(
         slots: List<Slot720>,
         fallback: FallbackPolicy,
-        setMode: Boolean = _numberConfig.value.setMode,
+        setMode: Boolean,
+        setCount: Int,
     ): Boolean = configMutex.withLock {
         withContext(Dispatchers.IO) {
-            val next = NumberConfig720(
-                slots = slots,
-                fallback = fallback,
-                schemaVersion = NumberConfig720.CURRENT_SCHEMA,
-                revision = _numberConfig.value.revision + 1,   // 락 안에서 읽어 RMW 직렬화
-                setMode = setMode,   // 세트 토글이 저장에서 유실되지 않게 명시 반영(schema 2 파생은 toJson이 담당)
-            )
+            val next = nextSavedConfig(_numberConfig.value, slots, fallback, setMode, setCount)
             val ok = store.setNumberConfig(next.toJson())
             if (ok) {
                 _numberConfig.value = next   // commit 성공 후에만 반영(낙관 갱신 금지)
-                // 게임 수는 설정된(non-Unset) 슬롯 수와 동기화(설정 화면 표기·구 워커 매수 키 정합). 구매 활성화 아님.
-                // ponytail: 임시 브리지 — 게이트 오픈 후 워커가 numberConfig를 단일 출처로 삼으면 이 autoGames 미러링은 제거 예정.
-                _autoGames.value = next.gameCount
-                store.setAutoGames(next.gameCount)
             }
             ok
         }
@@ -884,7 +885,6 @@ class AppContainer(context: Context) {
             _isLoggedIn.value = false
             _balance.value = null
             _autoEnabled.value = false
-            _autoGames.value = 0
             _numberConfig.value = NumberConfig720.empty()
             _autoPurchaseDay.value = 5
             _autoPurchaseHour.value = 9
@@ -1061,13 +1061,13 @@ fun purchaseGate(extra: Boolean, recordedRound: Int, currentRound: Int, expected
 private const val BUDGET_MIN = 1000
 private const val BUDGET_MAX = 150000
 
-/** 설정 기준 시도 금액(원) — 세트 5,000, 슬롯 모드 게임수×1,000. */
+/** 설정 기준 시도 금액(원) — 세트 수×5,000, 슬롯 모드 게임수×1,000. */
 fun attemptAmount(config: NumberConfig720): Int =
-    if (config.setMode) 5000 else config.gameCount * 1000
+    if (config.setMode) config.setCount * SET_PRICE else config.gameCount * UNIT_PRICE.toInt()
 
 /** 추가 구매 시도 금액(원) — 모든조 세트 5,000, 완전자동 게임수×1,000. */
 fun extraAttemptAmount(extraSet: Boolean, autoGames: Int): Int =
-    if (extraSet) 5000 else autoGames * 1000
+    if (extraSet) SET_PRICE else autoGames * UNIT_PRICE.toInt()
 
 /**
  * 구버전 "매수→전부자동" 마이그레이션 산출물 판정(순수) — rev=1이고 수동/반자동 슬롯이 없는 저장본만 정리 대상.
@@ -1173,5 +1173,9 @@ fun isRoundCoveredByHistory(round: Int, expectedAmount: Int, tickets: List<Ticke
     return serverAmount > 0 && serverAmount >= expectedAmount
 }
 
-/** 예산 한도 초과로 결제에 진입하지 못한 경우 — 재시도 유도 금지. daily/weekly 값만 담고 표시는 UI가 리소스로 매핑. */
-class BudgetExceededException(val daily: Int, val weekly: Int) : Exception("budget exceeded")
+/** 예산 한도 초과로 결제에 진입하지 못한 경우 — 재시도 유도 금지. 이번 시도 금액과 한도 값만 담고 표시는 UI가 리소스로 매핑. */
+class BudgetExceededException(val attempt: Int, val daily: Int, val weekly: Int) : Exception("budget exceeded")
+
+/** 저장할 다음 설정(순수). revision은 [current]에서 단조 증가한다. */
+fun nextSavedConfig(current: NumberConfig720, slots: List<Slot720>, fallback: FallbackPolicy, setMode: Boolean, setCount: Int): NumberConfig720 =
+    NumberConfig720(slots, fallback, NumberConfig720.CURRENT_SCHEMA, current.revision + 1, setMode, setCount)

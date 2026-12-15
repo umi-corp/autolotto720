@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.umicorp.autolotto720.AppContainer
 import com.umicorp.autolotto720.BudgetExceededException
+import com.umicorp.autolotto720.instantSetCount
 import com.umicorp.autolotto720.data.AutoRunRecord
 import com.umicorp.autolotto720.data.FallbackPolicy
 import com.umicorp.autolotto720.data.Ledger
@@ -114,18 +115,16 @@ class PurchaseSetupViewModel(private val container: AppContainer) : ViewModel() 
 
     fun setAutoEnabled(v: Boolean) { viewModelScope.launch { container.setAutoEnabled(v) } }
 
-    /** committed 5슬롯+폴백정책+세트모드 저장(revision 단조 증가). 구매는 활성화하지 않는다. */
-    fun saveConfig(slots: List<Slot720>, fallback: FallbackPolicy, setMode: Boolean) {
-        viewModelScope.launch { container.saveNumberConfig(slots, fallback, setMode) }
-    }
-
     /**
      * 세트 토글 전용 — commit 완료를 대기하고 성공 여부를 반환한다(호출자가 성공 시에만 `saved`를 켠다).
      * 컨테이너의 [AppContainer.saveNumberConfig]가 configMutex로 저장 순서를 직렬화하므로, 빠른 토글에도
      * 디스크가 마지막 토글 상태로 확정된다. 미저장 상태에선 CTA 첫 구매 가드가 결제를 막아 화면≠디스크로 인한 오결제를 차단.
      */
-    suspend fun saveConfigAwait(slots: List<Slot720>, fallback: FallbackPolicy, setMode: Boolean): Boolean =
-        container.saveNumberConfig(slots, fallback, setMode)
+    suspend fun saveConfigAwait(slots: List<Slot720>, fallback: FallbackPolicy, setMode: Boolean, setCount: Int): Boolean =
+        container.saveNumberConfig(slots, fallback, setMode, setCount)
+
+    val dailyBudget = container.dailyBudget
+    val weeklyBudget = container.weeklyBudget
 
     // === 즉시 구매 (저장 버튼 아래 CTA — 645 docs/DESIGN-instant-purchase.md의 720 포트) ===
 
@@ -148,16 +147,17 @@ class PurchaseSetupViewModel(private val container: AppContainer) : ViewModel() 
         data class ConfirmingFirst(val round: Int, val config: NumberConfig720) : InstantState {
             val games: Int get() = config.gameCount
         }
-        /** [setMode]=저장 설정이 세트 모드면 추가도 모든조 세트, 아니면 완전자동 게임수 선택. */
-        data class PickingExtra(val round: Int, val setMode: Boolean) : InstantState
-        data object InProgress : InstantState
+        /** [setMode]=저장 설정이 세트 모드면 추가도 모든조 세트(1세트), 아니면 완전자동 게임수 선택. [setCount]=저장한 세트 수. */
+        data class PickingExtra(val round: Int, val setMode: Boolean, val setCount: Int) : InstantState
+        /** [sets]가 2 이상이면 지금 [set]번째 세트를 사는 중이다. 세트 시작 전·슬롯 모드는 0. */
+        data class InProgress(val set: Int = 0, val sets: Int = 0) : InstantState
         data object AlreadyPurchased : InstantState   // 첫 구매 확정 직전 워커 선점
         data object SaleClosed : InstantState         // 탭·확정 시점 판매시간 재검증 실패
         data object RoundChanged : InstantState       // 확정 회차 ≠ 실제 회차 — 구매 없이 취소
-        /** 예산 한도 초과 — daily/weekly 값만 담고 문구는 컴포저블이 인앱 언어로 해석(재시도 유도 아님). */
-        data class BudgetExceeded(val daily: Int, val weekly: Int) : InstantState
-        /** [guardSaved]=false: 결제 성공했으나 로컬 회차 가드 저장 실패 — 예약 자동구매 중단됨(경고 병기). */
-        data class Success(val result: PurchaseResult720, val guardSaved: Boolean = true) : InstantState
+        /** 예산 한도 초과 — 이번 시도 금액과 한도 값만 담고 문구는 컴포저블이 인앱 언어로 해석(재시도 유도 아님). */
+        data class BudgetExceeded(val attempt: Int, val daily: Int, val weekly: Int) : InstantState
+        /** [guardSaved]=false: 결제 성공했으나 로컬 회차 가드 저장 실패 — 예약 자동구매 중단됨(경고 병기). [setMode]=세트 단위 결과 창. */
+        data class Success(val result: PurchaseResult720, val guardSaved: Boolean = true, val setMode: Boolean = false) : InstantState
         data class Error(val message: String?, val unknown: Boolean) : InstantState
     }
 
@@ -188,11 +188,11 @@ class PurchaseSetupViewModel(private val container: AppContainer) : ViewModel() 
             runCatching { container.refreshLastPurchasedRound() }
                 .onFailure { if (it is CancellationException) throw it }
             val round = Round720.getUpcomingDrawRound()
+            val saved = container.numberConfig.value
             if (container.lastPurchasedRound.value >= round) {
-                advanceFromIdle(InstantState.PickingExtra(round, container.numberConfig.value.setMode))
+                advanceFromIdle(InstantState.PickingExtra(round, saved.setMode, saved.setCount))
                 return@launch
             }
-            val saved = container.numberConfig.value
             advanceFromIdle(
                 if (saved.gameCount == 0) InstantState.NeedsSetup
                 else InstantState.ConfirmingFirst(round, saved),
@@ -212,45 +212,42 @@ class PurchaseSetupViewModel(private val container: AppContainer) : ViewModel() 
     /** 첫 구매 확정 — 탭 시점 저장 설정 스냅샷 그대로 실행. 최종 회차·가드 재판정은 컨테이너 Mutex 안. */
     fun confirmFirst() {
         val s = _instantState.value as? InstantState.ConfirmingFirst ?: return
-        launchPurchase {
-            container.instantPurchase(extra = false, expectedRound = s.round, autoGames = 0, config = s.config)
-        }
+        launchPurchase(s.round, extra = false, config = s.config)
     }
 
     /** 추가 구매 확정 — 완전자동(조·번호 자동) [games]게임. 가드로 막지 않음(서버 한도 위임), 회차만 대조. */
     fun confirmExtra(games: Int) {
         val s = _instantState.value as? InstantState.PickingExtra ?: return
-        launchPurchase {
-            container.instantPurchase(extra = true, expectedRound = s.round, autoGames = games, config = null, extraSet = false)
-        }
+        launchPurchase(s.round, extra = true, autoGames = games)
     }
 
     /** 추가 구매 확정 — 모든조 세트(5조 동일 새 자동번호 1매씩, ₩5,000). 저장 세트 모드일 때만 노출. */
     fun confirmExtraSet() {
         val s = _instantState.value as? InstantState.PickingExtra ?: return
-        launchPurchase {
-            container.instantPurchase(extra = true, expectedRound = s.round, autoGames = 0, config = null, extraSet = true)
-        }
+        launchPurchase(s.round, extra = true, extraSet = true)
     }
 
     fun dismissInstant() {
-        if (_instantState.value == InstantState.InProgress) return  // 진행 중 닫기 금지
+        if (_instantState.value is InstantState.InProgress) return  // 진행 중 닫기 금지
         _instantState.value = InstantState.Idle
     }
 
-    private fun launchPurchase(block: suspend () -> PurchaseResult720?) {
-        if (_instantState.value == InstantState.InProgress) return  // 중복 확정 no-op
+    private fun launchPurchase(round: Int, extra: Boolean, autoGames: Int = 0, config: NumberConfig720? = null, extraSet: Boolean = false) {
+        if (_instantState.value is InstantState.InProgress) return  // 중복 확정 no-op
         if (!isSaleOpenNow()) {                                     // 확정 시점 판매시간 재검증
             _instantState.value = InstantState.SaleClosed
             return
         }
-        _instantState.value = InstantState.InProgress
+        _instantState.value = InstantState.InProgress()
+        val setMode = instantSetCount(extra, extraSet, config) != null
         viewModelScope.launch {
             _instantState.value = try {
-                val r = block()
-                if (r == null) InstantState.AlreadyPurchased else InstantState.Success(r)
+                val r = container.instantPurchase(extra = extra, expectedRound = round, autoGames = autoGames, config = config, extraSet = extraSet) { set, sets ->
+                    _instantState.update { if (it is InstantState.InProgress) InstantState.InProgress(set, sets) else it }
+                }
+                if (r == null) InstantState.AlreadyPurchased else InstantState.Success(r, setMode = setMode)
             } catch (e: AppContainer.PurchaseRecordFailedException) {
-                InstantState.Success(e.result, guardSaved = false)   // 결제 성공·로컬 가드 저장 실패(예약 자동구매 중단)
+                InstantState.Success(e.result, guardSaved = false, setMode = setMode)   // 결제 성공·로컬 가드 저장 실패(예약 자동구매 중단)
             } catch (e: AppContainer.SaleClosedException) {
                 InstantState.SaleClosed                              // 락 대기 중 판매 종료
             } catch (e: AppContainer.RoundChangedException) {
@@ -258,8 +255,8 @@ class PurchaseSetupViewModel(private val container: AppContainer) : ViewModel() 
             } catch (e: AppContainer.PurchaseResultUnknownException) {
                 InstantState.Error(message = null, unknown = true)
             } catch (e: BudgetExceededException) {
-                // 값(daily/weekly)만 상태로 넘기고 문구는 컴포저블이 stringResource로 해석 — 인앱 언어 오버라이드 반영.
-                InstantState.BudgetExceeded(e.daily, e.weekly)
+                // 값만 상태로 넘기고 문구는 컴포저블이 stringResource로 해석 — 인앱 언어 오버라이드 반영.
+                InstantState.BudgetExceeded(e.attempt, e.daily, e.weekly)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e              // 취소는 Error로 오분류하지 않고 전파(F1)
                 InstantState.Error(message = e.message, unknown = false)
@@ -489,7 +486,6 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     val isLoggedIn = container.isLoggedIn
     val balance = container.balance
     val autoEnabled = container.autoEnabled
-    val autoGames = container.autoGames
     val autoPurchaseDay = container.autoPurchaseDay
     val autoPurchaseHour = container.autoPurchaseHour
     val autoPurchaseMinute = container.autoPurchaseMinute
@@ -497,6 +493,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     val balanceAlertThreshold = container.balanceAlertThreshold
     val dailyBudget = container.dailyBudget
     val weeklyBudget = container.weeklyBudget
+    val numberConfig = container.numberConfig
     val language = container.language
     val loggedInUserId = container.loggedInUserId
     val supportDot = container.supportDot

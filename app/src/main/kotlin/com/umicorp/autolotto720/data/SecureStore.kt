@@ -46,6 +46,8 @@ object SecureKeys {
      *  ponytail: 계정 스코프 없음 — 멀티계정에서 A의 미결 PENDING이 B의 같은 회차 구매를 과차단할 수 있으나
      *  무결제(안전측)라 수용. 빈발 시 userId를 넣어 계정 일치 시에만 차단으로 승급. */
     const val PENDING_PURCHASE = "pending_purchase"
+    /** 예약 구매 진행 기록(JSON, com.umicorp.autolotto720.SetProgress). 재실행 알림 전용. ALL 미포함. */
+    const val SET_PROGRESS = "set_purchase_progress"
 
     const val LAST_AUTO_RUN = "last_auto_run"
 
@@ -157,11 +159,6 @@ class SecureStore internal constructor(context: Context, preferences: SharedPref
 
     fun getAutoEnabled(): Boolean = read(SecureKeys.AUTO_ENABLED) == "true"
 
-    fun setAutoGames(games: Int) = putString(SecureKeys.AUTO_GAMES, games.toString())
-
-    /** int.tryParse(val ?? '') ?? 0 와 동일. */
-    fun getAutoGames(): Int = read(SecureKeys.AUTO_GAMES)?.toIntOrNull() ?: 0
-
     // === "번호" 탭 설정 (NumberConfig720 JSON) ===
 
     /** committed 5슬롯+폴백정책+revision JSON 저장. 저장은 구매를 무장하지 않는다(게이트·동의 별개).
@@ -221,11 +218,10 @@ class SecureStore internal constructor(context: Context, preferences: SharedPref
      * (회차, 소유 계정)을 **한 Editor·한 commit()으로 원자 저장** — 부분 기록(회차만/소유만) 방지.
      * commit() 반환값을 그대로 돌려주어(비동기 apply 아님) 호출부가 영속 성공을 확인할 수 있게 한다.
      */
-    fun setLastPurchase(round: Int, userId: String): Boolean =
-        prefs.edit()
-            .putString(SecureKeys.LAST_PURCHASED_ROUND, round.toString())
-            .putString(SecureKeys.LAST_PURCHASE_OWNER, userId)
-            .commit()
+    fun setLastPurchase(round: Int, userId: String): Boolean = prefs.edit().putLastPurchase(round, userId).commit()
+
+    private fun SharedPreferences.Editor.putLastPurchase(round: Int, owner: String): SharedPreferences.Editor =
+        putString(SecureKeys.LAST_PURCHASED_ROUND, round.toString()).putString(SecureKeys.LAST_PURCHASE_OWNER, owner)
 
     // === 예산 한도 (사용자 설정, 원 단위) ===
 
@@ -243,16 +239,35 @@ class SecureStore internal constructor(context: Context, preferences: SharedPref
     fun setSpendLedger(json: String): Boolean = prefs.edit().putString(SecureKeys.SPEND_LEDGER, json).commit()
 
     /** 지출을 원장에 더하고 7일 초과 정리 후 저장. commit 성공 여부 반환(성공·부분·결과불명 공통). */
-    fun recordSpend(round: Int, today: Long, amount: Int): Boolean {
-        val next = BudgetGuard.record(BudgetGuard.parseLedger(getSpendLedger()), SpendEntry(round, today, amount), today)
-        return setSpendLedger(BudgetGuard.toJson(next))
-    }
+    fun recordSpend(round: Int, today: Long, amount: Int): Boolean = setSpendLedger(ledgerWith(round, today, amount))
+
+    private fun ledgerWith(round: Int, today: Long, amount: Int): String =
+        BudgetGuard.toJson(BudgetGuard.record(BudgetGuard.parseLedger(getSpendLedger()), SpendEntry(round, today, amount), today))
 
     fun getPendingPurchase(): String? = read(SecureKeys.PENDING_PURCHASE)
     /** money-path: commit() 반환으로 영속 성공 확인 — false면 호출부가 결제에 진입하지 않는다. */
     fun setPendingPurchase(json: String): Boolean = prefs.edit().putString(SecureKeys.PENDING_PURCHASE, json).commit()
     /** money-path: commit() 반환으로 해제 성공을 확인 — false면 PENDING이 디스크에 남아 호출부가 "해소됨"으로 보고하면 안 된다. */
     fun clearPendingPurchase(): Boolean = prefs.edit().remove(SecureKeys.PENDING_PURCHASE).commit()
+
+    /**
+     * 세트 1개의 결제 뒤 기록을 **한 Editor·한 commit()으로** 쓴다: 회차 가드([setLastPurchase]와 같은 키) +
+     * 원장 [amount] + PENDING([pending], null이면 삭제) + 진행 기록([progress], null이면 그대로).
+     * false면 아무것도 쓰이지 않았다 — 기존 PENDING이 백업 가드로 남는다.
+     */
+    fun recordSet(round: Int, owner: String, epochDay: Long, amount: Int, pending: String?, progress: String?): Boolean {
+        val ledger = ledgerWith(round, epochDay, amount)
+        val e = prefs.edit()
+            .putLastPurchase(round, owner)
+            .putString(SecureKeys.SPEND_LEDGER, ledger)
+        if (pending == null) e.remove(SecureKeys.PENDING_PURCHASE) else e.putString(SecureKeys.PENDING_PURCHASE, pending)
+        if (progress != null) e.putString(SecureKeys.SET_PROGRESS, progress)
+        return e.commit()
+    }
+
+    fun getSetProgress(): String? = read(SecureKeys.SET_PROGRESS)
+
+    fun clearSetProgress(): Boolean = prefs.edit().remove(SecureKeys.SET_PROGRESS).commit()
 
     fun getLastAutoRun(): AutoRunRecord? = AutoRunRecord.fromJson(read(SecureKeys.LAST_AUTO_RUN))
 

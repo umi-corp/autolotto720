@@ -24,7 +24,7 @@ class ApplyGameSavesTest {
         val first = Slot720.Manual(1, listOf(0, 1, 2, 3, 4, 5))
         val before = runBlocking {
             app.ensureHydrated()
-            assertTrue(app.saveNumberConfig(listOf(first) + List(4) { Slot720.Unset }, FallbackPolicy.GIVE_UP, false))
+            assertTrue(app.saveNumberConfig(listOf(first) + List(4) { Slot720.Unset }, FallbackPolicy.GIVE_UP, false, app.numberConfig.value.setCount))
             app.numberConfig.value
         }
 
@@ -44,7 +44,7 @@ class ApplyGameSavesTest {
         val first = Slot720.Manual(1, listOf(0, 1, 2, 3, 4, 5))
         val before = runBlocking {
             app.ensureHydrated()
-            assertTrue(app.saveNumberConfig(listOf(first) + List(4) { Slot720.FullAuto }, FallbackPolicy.GIVE_UP, false))
+            assertTrue(app.saveNumberConfig(listOf(first) + List(4) { Slot720.FullAuto }, FallbackPolicy.GIVE_UP, false, app.numberConfig.value.setCount))
             app.numberConfig.value
         }
 
@@ -63,7 +63,7 @@ class ApplyGameSavesTest {
         val previous = listOf(Slot720.Manual(1, listOf(0, 1, 2, 3, 4, 5))) + List(4) { Slot720.Unset }
         runBlocking {
             app.ensureHydrated()
-            assertTrue(app.saveNumberConfig(previous, FallbackPolicy.GIVE_UP, false))
+            assertTrue(app.saveNumberConfig(previous, FallbackPolicy.GIVE_UP, false, app.numberConfig.value.setCount))
         }
         fun freshConfig() = runBlocking { AppContainer(activity).also { it.ensureHydrated() }.numberConfig.value }
 

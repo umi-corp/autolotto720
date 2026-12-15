@@ -13,4 +13,8 @@
             <certificates src="user" />
         </trust-anchors>
     </base-config>
+    <!-- 기기 시험의 가짜 동행복권 서버(MockWebServer)는 기기 안 localhost 평문 HTTP 다. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
 </network-security-config>

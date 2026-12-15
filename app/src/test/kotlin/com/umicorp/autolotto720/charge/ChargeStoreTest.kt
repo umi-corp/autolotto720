@@ -1,27 +1,17 @@
 package com.umicorp.autolotto720.charge
 
-import android.content.Context
-import android.content.ContextWrapper
-import android.content.SharedPreferences
-import com.umicorp.autolotto720.data.SecureStore
+import com.umicorp.autolotto720.mapStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.lang.reflect.Proxy
 import java.time.LocalDate
 
 class ChargeStoreTest {
 
     private val disk = HashMap<String, Any?>()
 
-    private fun open() = SecureStore(
-        object : ContextWrapper(null) {
-            override fun getApplicationContext(): Context = this
-            override fun deleteSharedPreferences(name: String): Boolean = true
-        },
-        mapPreferences(disk),
-    )
+    private fun open() = mapStore(disk)
 
     @Test
     fun `every charge field survives a reopen`() {
@@ -73,37 +63,4 @@ class ChargeStoreTest {
 
         assertEquals(ChargeData.EMPTY, open().readCharge())
     }
-
-    private fun mapPreferences(map: HashMap<String, Any?>): SharedPreferences = proxy { _, method, args ->
-        when (method) {
-            "contains" -> map.containsKey(args[0])
-            "getString" -> map[args[0]] as String? ?: args[1]
-            "edit" -> {
-                val puts = HashMap<String, Any?>()
-                val removes = HashSet<String>()
-                var clear = false
-                proxy<SharedPreferences.Editor> { editor, op, values ->
-                    when (op) {
-                        "putString", "putBoolean" -> editor.also { puts[values[0] as String] = values[1]; removes.remove(values[0]) }
-                        "remove" -> editor.also { removes += values[0] as String; puts.remove(values[0]) }
-                        "clear" -> editor.also { clear = true }
-                        "commit" -> {
-                            if (clear) map.clear()
-                            removes.forEach(map::remove)
-                            map.putAll(puts)
-                            true
-                        }
-                        else -> error(op)
-                    }
-                }
-            }
-            else -> error(method)
-        }
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private inline fun <reified T> proxy(crossinline handler: (Any, String, Array<Any?>) -> Any?): T =
-        Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { self, m, a ->
-            handler(self, m.name, a ?: emptyArray())
-        } as T
 }

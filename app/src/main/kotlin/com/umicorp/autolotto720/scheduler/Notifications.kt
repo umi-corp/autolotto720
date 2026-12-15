@@ -20,7 +20,7 @@ import java.util.Locale
  * 백그라운드 알림 (원본 `SchedulerService.showNotification` 포트).
  *
  * 이 파일의 문구는 하드코딩 한국어 — 원본 `scheduler_service.dart`/`balance_alert_service.dart`와 동일(DESIGN §3).
- * 자동 충전 알림만 저장된 앱 언어로 리소스 문구를 고른다(`ChargeNotifier`, 채널 `auto_charge`).
+ * 자동 충전 알림(`ChargeNotifier`, 채널 `auto_charge`)과 예약 구매의 세트 결과·예산 알림은 저장된 앱 언어로 리소스 문구를 고른다.
  * 기본 채널은 원본 `autolotto_channel`("AutoLotto 알림", importance HIGH)과 1:1.
  *
  * 알림 ID(원본과 동일): 자동구매 성공=1, 결과확인=2, 잔액부족=50, 자동 충전=60, 재등록실패=98, 오류=99.
@@ -41,6 +41,9 @@ object Notifications {
 
     /** 설정 탭으로 가서 충전 기록 시트를 연다(자동 충전 알림). */
     const val TAB_CHARGE_HISTORY = "charge_history"
+
+    /** 설정 탭으로 가서 예산 한도 섹션까지 스크롤한다(예약 구매 예산 초과 알림). */
+    const val TAB_BUDGET = "budget"
 
     /**
      * 알림 표시. 본문이 여러 줄이므로 BigTextStyle로 전체 노출(원본 flutter_local_notifications가

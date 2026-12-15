@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,11 +35,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -60,6 +64,7 @@ import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -99,8 +104,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -108,11 +117,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.umicorp.autolotto720.PurchaseFailure
 import com.umicorp.autolotto720.R
+import com.umicorp.autolotto720.SetResultLine
+import com.umicorp.autolotto720.SetResultTitle
+import com.umicorp.autolotto720.TICKETS_PER_SET
+import com.umicorp.autolotto720.attemptAmount
 import com.umicorp.autolotto720.classifyPurchaseFailure
 import com.umicorp.autolotto720.data.FallbackPolicy
+import com.umicorp.autolotto720.data.BudgetOverrun
+import com.umicorp.autolotto720.data.limitWarning
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.Slot720
 import com.umicorp.autolotto720.dhlottery.Feature720
+import com.umicorp.autolotto720.setGroupsText
+import com.umicorp.autolotto720.setResultLineText
+import com.umicorp.autolotto720.setResultView
 import com.umicorp.autolotto720.ui.appViewModel
 import com.umicorp.autolotto720.ui.theme.LgAmber
 import com.umicorp.autolotto720.ui.theme.LgTeal
@@ -159,13 +177,15 @@ private val DigitsSaver: Saver<SnapshotStateList<Int?>, ArrayList<Int>> = Saver(
  * 다이얼로그(원탭 결제 금지)·판매시간/회차 게이트·구매 Mutex를 거친다(645 docs/DESIGN-instant-purchase.md 포트).
  */
 @Composable
-fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
+fun PurchaseSetupScreen(modifier: Modifier = Modifier, visible: Boolean = true, onOpenBudgetSettings: () -> Unit = {}) {
     val vm: PurchaseSetupViewModel = appViewModel()
     val config by vm.config.collectAsState()
     val hydrated by vm.hydrated.collectAsState()
     val isLoggedIn by vm.isLoggedIn.collectAsState()
     val lastRound by vm.lastPurchasedRound.collectAsState()
     val instantState by vm.instantState.collectAsState()
+    val dailyLimit by vm.dailyBudget.collectAsState()
+    val roundLimit by vm.weeklyBudget.collectAsState()
 
     // committed: 저장/구매 대상 5슬롯(§3 타입). draft: 현재 슬롯의 미확정 편집 상태.
     // rememberSaveable — 확정본·draft가 프로세스 사망에도 살아남는다.
@@ -183,12 +203,17 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
     var fallback by rememberSaveable { mutableStateOf(FallbackPolicy.REASSIGN_ALL) }  // enum=Serializable → autoSaver
     var saved by rememberSaveable { mutableStateOf(true) }
     var setMode by rememberSaveable { mutableStateOf(false) }  // 모든조 세트(슬롯 편집 없이 5조 동일번호 자동배정)
+    var setCount by rememberSaveable { mutableIntStateOf(1) }
 
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val view = LocalView.current  // 확정 시 TalkBack 전체 리드백(§5-4 F14)
+
+    LaunchedEffect(visible) {
+        if (!visible) snackbar.currentSnackbarData?.takeIf { it.visuals.actionLabel == context.getString(R.string.buttonBudgetSettings) }?.dismiss()
+    }
 
     var rollingAllAuto by remember { mutableStateOf(false) }
     var showAllAutoDialog by remember { mutableStateOf(false) }
@@ -218,6 +243,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
             for (i in 0..4) committed[i] = config.slots.getOrElse(i) { Slot720.Unset }
             fallback = config.fallback
             setMode = config.setMode
+            setCount = config.setCount
             currentSlot = (0..4).firstOrNull { committed[it] == Slot720.Unset } ?: 0
             syncDraftToSlot(currentSlot)
             if (config.revision > 0L || config.slots.any { it != Slot720.Unset }) initialized = true
@@ -232,7 +258,14 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
             vm.dismissInstant()
         }
     }
-    InstantPurchaseDialogs(instantState, vm)
+    InstantPurchaseDialogs(
+        state = instantState,
+        onConfirmFirst = vm::confirmFirst,
+        onConfirmExtra = vm::confirmExtra,
+        onConfirmExtraSet = vm::confirmExtraSet,
+        onDismiss = vm::dismissInstant,
+        onOpenBudgetSettings = onOpenBudgetSettings,
+    )
 
     // draft → committed 매핑(§4). null이면 확정 불가(수동 6자리 미완성 등).
     fun draftToSlot(): Slot720? = when {
@@ -244,13 +277,14 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
 
     val confirmPop = remember { Animatable(1f) }
 
-    fun editorConfig() = vm.config.value.copy(slots = committed.toList(), fallback = fallback, setMode = setMode)
+    fun editorConfig() =
+        vm.config.value.copy(slots = committed.toList(), fallback = fallback, setMode = setMode, setCount = setCount)
 
     suspend fun save(target: NumberConfig720): Boolean {
         saving = true
         saved = false
         return try {
-            val ok = vm.saveConfigAwait(target.slots, target.fallback, target.setMode)
+            val ok = vm.saveConfigAwait(target.slots, target.fallback, target.setMode, target.setCount)
             saved = ok && editorConfig() == vm.config.value
             ok
         } catch (e: CancellationException) {
@@ -322,6 +356,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                 val editor = if (restored) previousEditor else previousSaved
                 fallback = editor.fallback
                 setMode = editor.setMode
+                setCount = editor.setCount
                 replaceSlots(editor.slots)
                 saved = restored && previousEditor == previousSaved
             }
@@ -408,6 +443,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                             if (setMode) {
                                 // 모든조 세트 해제 → 슬롯별. 세트엔 편집 상태가 없어 해제만 알리고 저장 버튼 초기화.
                                 setMode = false
+                                setCount = vm.config.value.setCount
                                 saved = false
                                 scope.launch { snackbar.showSnackbar(context.getString(R.string.modeSwitchToSlot)) }
                             }
@@ -434,6 +470,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                 }
                 Spacer(Modifier.height(16.dp))
 
+                val onScreenTotal = attemptAmount(editorConfig())
                 if (!setMode) {
                 SlotTabs(
                     committed = committed,
@@ -560,13 +597,22 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                 )
                 Spacer(Modifier.height(16.dp))
                 } else {
-                    // 모든조 세트 — 슬롯 편집 없이 5개 조 동일번호 자동배정 1매씩(§ 세트 모드).
-                    InfoCard(
-                        title = stringResource(R.string.setModeLabel),
-                        desc = stringResource(R.string.setModeInfo),
+                    SetCountCard(
+                        setCount = setCount,
+                        total = onScreenTotal,
+                        enabled = !locked,
+                        onSetCountChange = { if (it != setCount) { setCount = it; saved = false } },
                     )
                     Spacer(Modifier.height(16.dp))
                 }
+
+                LimitWarningCard(
+                    total = onScreenTotal,
+                    dailyLimit = dailyLimit,
+                    roundLimit = roundLimit,
+                    onOpenBudgetSettings = onOpenBudgetSettings,
+                    modifier = Modifier.padding(bottom = 16.dp),
+                )
 
                 // 저장 — committed + 폴백 영속. 저장/미저장 색 전환. 저장이 구매를 무장하지 않음(§9).
                 // 저장 완료 색은 645와 동일한 그린 고정 — 720 테마 tertiary(LgGold)는 당첨 강조용이라 쓰지 않는다.
@@ -581,7 +627,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                     if (saved) (if (dark) Color(0xFF10300A) else Color.White) else MaterialTheme.colorScheme.onPrimary,
                     label = "saveContent",
                 )
-                val gameCount = if (setMode) 5 else committed.count { it != Slot720.Unset }
+                val gameCount = committed.count { it != Slot720.Unset }
                 Button(
                     onClick = {
                         // commit 성공 후에만 saved·완료 스낵바 — 세트 토글과 동일 게이트(saveConfigAwait).
@@ -592,12 +638,21 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                             it.visuals.message in listOf(R.string.snackbarAppliedToAll, R.string.snackbarAllAutoApplied).map(context::getString)
                         }?.dismiss()
                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            if (save(editorConfig())) {
-                                snackbar.showSnackbar(
-                                    if (gameCount == 0) context.getString(R.string.snackbarSaveEmpty)
-                                    else context.getString(R.string.snackbarSaveSuccess, gameCount),
-                                )
+                            if (!save(editorConfig())) return@launch
+                            val savedConfig = vm.config.value
+                            val overLimit = limitWarning(attemptAmount(savedConfig), vm.dailyBudget.value, vm.weeklyBudget.value) != null
+                            val message = when {
+                                !savedConfig.setMode && gameCount == 0 -> context.getString(R.string.snackbarSaveEmpty)
+                                !savedConfig.setMode -> context.getString(R.string.snackbarSaveSuccess, gameCount)
+                                overLimit -> context.getString(R.string.snackbarSaveSetsOverLimit, savedConfig.setCount)
+                                else -> context.getString(R.string.snackbarSaveSets, savedConfig.setCount)
                             }
+                            val result = snackbar.showSnackbar(
+                                message,
+                                actionLabel = context.getString(R.string.buttonBudgetSettings).takeIf { overLimit },
+                                duration = if (overLimit) SnackbarDuration.Long else SnackbarDuration.Short,
+                            )
+                            if (result == SnackbarResult.ActionPerformed) onOpenBudgetSettings()
                         }
                     },
                     enabled = !locked && !saving && hydrated,
@@ -610,6 +665,7 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier) {
                     Text(
                         when {
                             saved -> stringResource(R.string.buttonSaveDone)
+                            setMode -> stringResource(R.string.buttonSaveSets, setCount)
                             gameCount == 0 -> stringResource(R.string.buttonSaveEmpty)
                             else -> stringResource(R.string.buttonSaveGames, gameCount)
                         },
@@ -767,7 +823,7 @@ private fun SlotTabs(committed: List<Slot720>, currentSlot: Int, onSelect: (Int)
 /** 조 선택 칩 [자동][1][2][3][4][5]. 선택 시 primaryContainer 틴트. */
 @Composable
 private fun GroupSelector(groupSel: Int, enabled: Boolean, onSelect: (Int) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().selectableGroup()) {
         GroupChip(
             label = stringResource(R.string.groupAuto),
             selected = groupSel == GROUP_AUTO,
@@ -803,7 +859,7 @@ private fun androidx.compose.foundation.layout.RowScope.GroupChip(
     Box(
         modifier = Modifier
             .weight(weight)
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
             .background(bg)
             .border(
@@ -812,7 +868,7 @@ private fun androidx.compose.foundation.layout.RowScope.GroupChip(
                 else MaterialTheme.colorScheme.outlineVariant,
                 CircleShape,
             )
-            .clickable(enabled = enabled, onClick = onClick),
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -822,6 +878,75 @@ private fun androidx.compose.foundation.layout.RowScope.GroupChip(
             style = MaterialTheme.typography.titleSmall,
         )
     }
+}
+
+/** 모든조 세트 카드 — 세트 수 칩 1~5와 회차당 합계(세트 수 × 5매 · [total]). */
+@Composable
+internal fun SetCountCard(setCount: Int, total: Int, enabled: Boolean, onSetCountChange: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val countLabel = stringResource(R.string.setCountLabel)
+    SectionCard(modifier = modifier) {
+        Text(stringResource(R.string.setModeLabel), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            stringResource(R.string.setModeDesc),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            countLabel,
+            modifier = Modifier.clearAndSetSemantics { },
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth().selectableGroup().semantics { contentDescription = countLabel },
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (n in 1..NumberConfig720.MAX_SET_COUNT) {
+                GroupChip(label = n.toString(), selected = n == setCount, enabled = enabled, weight = 1f, onClick = { onSetCountChange(n) })
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Spacer(Modifier.height(12.dp))
+        FlowRow(
+            Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                stringResource(R.string.setTotalLabel),
+                modifier = Modifier.alignByBaseline(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                stringResource(R.string.setTotalValue, setCount * TICKETS_PER_SET, formatNumber(total)),
+                modifier = Modifier.alignByBaseline(),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+    }
+}
+
+/** 회차당 합계가 1일·회차 예산 한도(설정값)를 넘으면 넘은 한도의 경고와 [예산 한도 설정] 버튼을 그린다. */
+@Composable
+internal fun LimitWarningCard(
+    total: Int,
+    dailyLimit: Int,
+    roundLimit: Int,
+    onOpenBudgetSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val text = when (limitWarning(total, dailyLimit, roundLimit) ?: return) {
+        is BudgetOverrun.Daily -> stringResource(R.string.setLimitWarnDaily, formatNumber(total), formatNumber(dailyLimit))
+        is BudgetOverrun.Round -> stringResource(R.string.setLimitWarnRound, formatNumber(total), formatNumber(roundLimit))
+        is BudgetOverrun.Both ->
+            stringResource(R.string.setLimitWarnBoth, formatNumber(total), formatNumber(dailyLimit), formatNumber(roundLimit))
+    }
+    WarningCard(text, modifier, actionLabel = stringResource(R.string.buttonBudgetSettings), onAction = onOpenBudgetSettings)
 }
 
 /** 자동/수동 세그먼트 토글(조 고정 시에만 노출) — 인디케이터 bouncy 슬라이드. */
@@ -1231,15 +1356,24 @@ private fun InstantPurchaseCta(
 
 /** 즉시 구매 다이얼로그 — InstantState별 확인/게임수선택/진행/결과/에러. */
 @Composable
-private fun InstantPurchaseDialogs(state: InstantState, vm: PurchaseSetupViewModel) {
+internal fun InstantPurchaseDialogs(
+    state: InstantState,
+    onConfirmFirst: () -> Unit,
+    onConfirmExtra: (games: Int) -> Unit,
+    onConfirmExtraSet: () -> Unit,
+    onDismiss: () -> Unit,
+    onOpenBudgetSettings: () -> Unit,
+) {
     when (state) {
         is InstantState.ConfirmingFirst -> AlertDialog(
-            onDismissRequest = { vm.dismissInstant() },
+            onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.instantConfirmTitle)) },
             text = {
                 if (state.config.setMode) {
-                    // 세트 확정도 슬롯 모드처럼 회차를 표시 — "expectedRound=사용자가 본 회차" 계약 유지(₩5,000 고정).
-                    Text(stringResource(R.string.setModeConfirm, state.round))
+                    // 세트 확정도 슬롯 모드처럼 회차를 표시 — "expectedRound=사용자가 본 회차" 계약 유지.
+                    val sets = state.config.setCount
+                    val body = stringResource(R.string.instantConfirmSetBody, state.round, sets, sets * TICKETS_PER_SET, formatNumber(attemptAmount(state.config)))
+                    Text(boldPart(body, body.lines().getOrElse(1) { "" }))
                 } else {
                     Text(
                         stringResource(
@@ -1250,29 +1384,37 @@ private fun InstantPurchaseDialogs(state: InstantState, vm: PurchaseSetupViewMod
                 }
             },
             confirmButton = {
-                TextButton(onClick = { vm.confirmFirst() }) { Text(stringResource(R.string.buttonConfirm)) }
+                TextButton(onClick = onConfirmFirst) { Text(stringResource(R.string.buttonConfirm)) }
             },
             dismissButton = {
-                TextButton(onClick = { vm.dismissInstant() }) { Text(stringResource(R.string.buttonCancel)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.buttonCancel)) }
             },
         )
         is InstantState.PickingExtra -> if (state.setMode) {
-            // 저장 설정이 세트 모드 → 추가도 모든조 세트(₩5,000, 새 자동번호 5매). 게임수 선택 없음.
+            // 저장 설정이 세트 모드 → 추가도 모든조 세트 1세트(₩5,000, 새 자동번호 5매). 게임수 선택 없음.
             AlertDialog(
-                onDismissRequest = { vm.dismissInstant() },
+                onDismissRequest = onDismiss,
                 title = { Text(stringResource(R.string.extraPickSetTitle)) },
-                text = { Text(stringResource(R.string.setModeConfirm, state.round)) },
+                text = {
+                    Column {
+                        Text(stringResource(R.string.setModeConfirm, state.round))
+                        if (state.setCount >= 2) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(stringResource(R.string.extraPickSetNote), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                },
                 confirmButton = {
-                    TextButton(onClick = { vm.confirmExtraSet() }) { Text(stringResource(R.string.buttonConfirm)) }
+                    TextButton(onClick = onConfirmExtraSet) { Text(stringResource(R.string.buttonConfirm)) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { vm.dismissInstant() }) { Text(stringResource(R.string.buttonCancel)) }
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.buttonCancel)) }
                 },
             )
         } else {
             var games by rememberSaveable { mutableIntStateOf(1) }   // 회전 시 선택 게임수 유지(F10)
             AlertDialog(
-                onDismissRequest = { vm.dismissInstant() },
+                onDismissRequest = onDismiss,
                 title = { Text(stringResource(R.string.extraPickTitle)) },
                 text = {
                     Column {
@@ -1293,10 +1435,10 @@ private fun InstantPurchaseDialogs(state: InstantState, vm: PurchaseSetupViewMod
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { vm.confirmExtra(games) }) { Text(stringResource(R.string.buttonConfirm)) }
+                    TextButton(onClick = { onConfirmExtra(games) }) { Text(stringResource(R.string.buttonConfirm)) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { vm.dismissInstant() }) { Text(stringResource(R.string.buttonCancel)) }
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.buttonCancel)) }
                 },
             )
         }
@@ -1307,13 +1449,16 @@ private fun InstantPurchaseDialogs(state: InstantState, vm: PurchaseSetupViewMod
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(12.dp))
-                    Text(stringResource(R.string.instantInProgress))
+                    Text(
+                        if (state.sets >= 2) stringResource(R.string.instantSetProgress, state.set, state.sets)
+                        else stringResource(R.string.instantInProgress),
+                    )
                 }
             },
             confirmButton = {},
         )
-        is InstantState.Success -> AlertDialog(
-            onDismissRequest = { vm.dismissInstant() },
+        is InstantState.Success -> if (state.setMode) SetResultDialog(state, onDismiss) else AlertDialog(
+            onDismissRequest = onDismiss,
             // 결제 응답이 아니라 내역 대조로 확정된 결과는 제목·본문을 구분한다 — 티켓이 이번 시도분이 아니라
             // 그 회차 전체라서, 같은 문구를 쓰면 "1게임 샀는데 5게임 완료?"로 읽힌다(실기기 검증에서 확인).
             title = { Text(stringResource(if (state.result.confirmedByHistory) R.string.instantSuccessTitleFromHistory else R.string.instantSuccessTitle)) },
@@ -1359,49 +1504,132 @@ private fun InstantPurchaseDialogs(state: InstantState, vm: PurchaseSetupViewMod
                         )
                     }
                     // 결제는 성공했으나 로컬 회차 가드 저장 실패 — 예약 자동구매를 중단했음을 경고(F3).
-                    if (!state.guardSaved) {
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            stringResource(R.string.instantGuardSaveFailed),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
+                    if (!state.guardSaved) GuardSaveFailedNote()
                 }
             },
             confirmButton = {
-                TextButton(onClick = { vm.dismissInstant() }) { Text(stringResource(R.string.buttonConfirm)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.buttonConfirm)) }
             },
         )
         is InstantState.AlreadyPurchased -> InstantNoticeDialog(
             title = stringResource(R.string.instantConfirmTitle),
             text = stringResource(R.string.instantAlreadyPurchased),
-            onDismiss = { vm.dismissInstant() },
+            onDismiss = onDismiss,
         )
         is InstantState.SaleClosed -> InstantNoticeDialog(
             title = stringResource(R.string.instantConfirmTitle),
             text = stringResource(R.string.instantNotSaleTime),
-            onDismiss = { vm.dismissInstant() },
+            onDismiss = onDismiss,
         )
         is InstantState.RoundChanged -> InstantNoticeDialog(
             title = stringResource(R.string.instantConfirmTitle),
             text = stringResource(R.string.instantRoundChanged),
-            onDismiss = { vm.dismissInstant() },
+            onDismiss = onDismiss,
         )
-        is InstantState.BudgetExceeded -> InstantNoticeDialog(
-            title = stringResource(R.string.instantErrorTitle),
-            // 문구는 여기서 인앱 언어로 해석 — 금액은 설정 화면과 동일하게 formatNumber로 천단위 구분.
-            text = stringResource(R.string.budgetExceeded, formatNumber(state.daily), formatNumber(state.weekly)),
-            onDismiss = { vm.dismissInstant() },
-        )
+        is InstantState.BudgetExceeded -> {
+            val body = stringResource(
+                R.string.instantBudgetExceededBody, formatNumber(state.attempt), formatNumber(state.daily), formatNumber(state.weekly),
+            ).split("\n", limit = 2)
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                title = { Text(stringResource(R.string.instantErrorTitle)) },
+                text = {
+                    Column {
+                        Text(body[0], fontWeight = FontWeight.Bold)
+                        body.getOrNull(1)?.let {
+                            Spacer(Modifier.height(8.dp))
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.buttonConfirm)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { onDismiss(); onOpenBudgetSettings() }) { Text(stringResource(R.string.buttonBudgetSettings)) }
+                },
+            )
+        }
         is InstantState.Error -> InstantNoticeDialog(
             // 결과 불명은 앱 실패가 아니라 서버 응답 미확인 — 제목도 "구매 실패"가 아닌 "확인 필요"로 구분(동행복권측 이슈 인지).
             title = stringResource(if (state.unknown) R.string.instantUnknownTitle else R.string.instantErrorTitle),
             text = if (state.unknown) stringResource(R.string.instantUnknownResult)
             else state.message ?: stringResource(R.string.instantErrorFallback),
-            onDismiss = { vm.dismissInstant() },
+            onDismiss = onDismiss,
         )
         InstantState.Idle, InstantState.NeedsSetup -> Unit
+    }
+}
+
+/** 세트 모드 결과 창. 내역으로 확증한 결과는 기존 "구매 확인됨" 제목과 안내를 쓴다. */
+@Composable
+private fun SetResultDialog(state: InstantState.Success, onDismiss: () -> Unit) {
+    val view = remember(state.result) { setResultView(state.result) }
+    val title = when {
+        state.result.confirmedByHistory -> R.string.instantSuccessTitleFromHistory
+        view.title == SetResultTitle.DONE -> R.string.instantSuccessTitle
+        view.title == SetResultTitle.PARTIAL -> R.string.instantPartialTitle
+        else -> R.string.instantUnknownTitle
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SetResultLines(view.lines, fromHistory = state.result.confirmedByHistory)
+                if (!state.guardSaved) GuardSaveFailedNote()
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.buttonConfirm)) }
+        },
+    )
+}
+
+@Composable
+private fun GuardSaveFailedNote() {
+    Spacer(Modifier.height(12.dp))
+    Text(
+        stringResource(R.string.instantGuardSaveFailed),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+    )
+}
+
+/** 세트 결과 본문. 세트 줄은 조 알약 자리에 "1~5조"(일부면 "1·2·4조")를 넣고, 사지 못한 세트·사유는 오류색으로 쓴다. */
+@Composable
+internal fun SetResultLines(lines: List<SetResultLine>, fromHistory: Boolean, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val small = MaterialTheme.typography.bodySmall
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        lines.forEach { line ->
+            when (line) {
+                is SetResultLine.Summary -> {
+                    Text(setResultLineText(context, line))
+                    if (fromHistory) Text(stringResource(R.string.instantSuccessFromHistoryNote), style = small)
+                }
+                is SetResultLine.PartialSummary -> Text(setResultLineText(context, line), fontWeight = FontWeight.Bold)
+                is SetResultLine.Tickets -> FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    line.set?.let {
+                        Text(
+                            context.getString(R.string.setPreviewLabel, it),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                    JoGroupPill(setGroupsText(context, line.groups))
+                    JoNumberBalls(line.number)
+                }
+                SetResultLine.BuyMore -> Text(setResultLineText(context, line), style = small)
+                is SetResultLine.NotPurchased, is SetResultLine.SalesClosed, is SetResultLine.Unknown,
+                is SetResultLine.InSetPartial, is SetResultLine.Reason ->
+                    Text(setResultLineText(context, line), style = small, color = MaterialTheme.colorScheme.error)
+            }
+        }
     }
 }
 

@@ -24,9 +24,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,6 +54,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -99,6 +107,16 @@ fun JoNumberDisplay(
     ballPopKey: Any? = null,   // null=정적(내역). 비null(예: 회차)=홈 등장 시 볼별 스태거 팝인(645 동일).
     ballSize: Dp = 30.dp,      // 22.dp=내역 헤더 미니볼(645 미니볼 포트) — 본문 티켓 행(30)과 위계 분리.
 ) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        JoGroupPill(joLabel, accent)
+        Spacer(Modifier.width(10.dp))
+        JoNumberBalls(number, matchedSuffix, ballPopKey, ballSize)
+    }
+}
+
+/** 조 알약. [joLabel]이 1~5조 표기 중 하나면 가장 넓은 조 표기 폭을 최소 폭으로 쓴다. */
+@Composable
+fun JoGroupPill(joLabel: String, accent: Color = MaterialTheme.colorScheme.primary) {
     val labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
     val groupLabels = (1..5).map { localizedJoLabel(it) }
     val labelMinWidth = if (joLabel in groupLabels) {
@@ -110,31 +128,33 @@ fun JoNumberDisplay(
     } else {
         0.dp
     }
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(accent)
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-                .widthIn(min = labelMinWidth),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(joLabel, color = Color.White, style = labelStyle)
-        }
-        Spacer(Modifier.width(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            number.forEachIndexed { i, ch ->
-                // 추첨완료(matchedSuffix>=0)면 맞은 뒤 k자리는 강조, 앞자리는 흐림. 추첨 전(-1)은 균일.
-                val matched = matchedSuffix >= 0 && i >= number.length - matchedSuffix
-                BallPop(index = i, key = ballPopKey) {
-                    PensionBall(
-                        digit = ch,
-                        ring = PensionDigitRings.getOrElse(i) { PensionDigitRings.last() },
-                        dimmed = matchedSuffix >= 0 && !matched,
-                        matched = matched,
-                        size = ballSize,
-                    )
-                }
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(accent)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .widthIn(min = labelMinWidth),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(joLabel, color = Color.White, style = labelStyle)
+    }
+}
+
+/** 6자리 원형 볼 한 줄. 인자는 [JoNumberDisplay]와 같다. */
+@Composable
+fun JoNumberBalls(number: String, matchedSuffix: Int = -1, ballPopKey: Any? = null, ballSize: Dp = 30.dp) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        number.forEachIndexed { i, ch ->
+            // 추첨완료(matchedSuffix>=0)면 맞은 뒤 k자리는 강조, 앞자리는 흐림. 추첨 전(-1)은 균일.
+            val matched = matchedSuffix >= 0 && i >= number.length - matchedSuffix
+            BallPop(index = i, key = ballPopKey) {
+                PensionBall(
+                    digit = ch,
+                    ring = PensionDigitRings.getOrElse(i) { PensionDigitRings.last() },
+                    dimmed = matchedSuffix >= 0 && !matched,
+                    matched = matched,
+                    size = ballSize,
+                )
             }
         }
     }
@@ -330,7 +350,7 @@ fun StatusPill(
         PillTone.Pending -> scheme.primaryContainer to scheme.onPrimaryContainer
         PillTone.Neutral -> scheme.surfaceVariant to if (dark) scheme.onSurfaceVariant else LgMutedPillInk
         PillTone.Error -> scheme.errorContainer to scheme.onErrorContainer
-        PillTone.Warning -> if (dark) LgWarnContainerDark to LgOnWarnContainerDark else LgWarnContainer to LgOnWarnContainer
+        PillTone.Warning -> warningContainer() to warningOnContainer()
     }
     Box(
         modifier = modifier
@@ -350,6 +370,14 @@ fun StatusPill(
 /** 경고 글자색(주의 문구). */
 @Composable
 fun warningInk(): Color = if (isSystemInDarkTheme()) LgWarnInkDark else LgWarnInk
+
+/** 경고 바탕색(경고 카드·강조 배경). */
+@Composable
+fun warningContainer(): Color = if (isSystemInDarkTheme()) LgWarnContainerDark else LgWarnContainer
+
+/** 경고 바탕 위 글자·아이콘색. */
+@Composable
+fun warningOnContainer(): Color = if (isSystemInDarkTheme()) LgOnWarnContainerDark else LgOnWarnContainer
 
 /** 화면에 돌아올 때마다(시스템 설정·다른 프로세스가 바꾼 값) [read]를 다시 읽는다. */
 @Composable
@@ -384,6 +412,53 @@ fun NotificationOffWarning(autoEnabled: Boolean, modifier: Modifier = Modifier) 
         OutlinedButton(onClick = { openAppNotificationSettings(context) }, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.buttonOpenNotificationSettings), fontWeight = FontWeight.Bold)
         }
+    }
+}
+
+/** 경고 카드 — ⚠ 아이콘·문장(polite live region)과 [actionLabel]이 있을 때의 동작 버튼. 번호 탭·설정 예산 경고 공용. */
+@Composable
+fun WarningCard(
+    text: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: () -> Unit = {},
+) {
+    val content = warningOnContainer()
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .background(warningContainer())
+            .padding(start = 16.dp, top = 14.dp, end = 12.dp, bottom = if (actionLabel == null) 14.dp else 4.dp),
+    ) {
+        Row(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = content, modifier = Modifier.padding(top = 2.dp).size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(text, color = content, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (actionLabel != null) {
+            ChevronTextButton(
+                actionLabel,
+                onAction,
+                modifier = Modifier.align(Alignment.End),
+                colors = ButtonDefaults.textButtonColors(contentColor = warningInk()),
+            )
+        }
+    }
+}
+
+/** 굵은 글자와 › 아이콘의 글자 버튼(경고 카드 동작·설정의 번호 탭 이동). */
+@Composable
+fun ChevronTextButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    colors: ButtonColors = ButtonDefaults.textButtonColors(),
+    contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
+) {
+    TextButton(onClick = onClick, modifier = modifier, colors = colors, contentPadding = contentPadding) {
+        Text(text, fontWeight = FontWeight.Bold)
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
     }
 }
 
