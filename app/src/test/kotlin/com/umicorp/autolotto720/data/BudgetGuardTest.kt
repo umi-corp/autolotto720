@@ -2,6 +2,7 @@ package com.umicorp.autolotto720.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -77,5 +78,60 @@ class BudgetGuardTest {
     @Test fun `parseLedger tolerates corrupt json as empty`() {
         assertEquals(emptyList<SpendEntry>(), BudgetGuard.parseLedger("not json"))
         assertEquals(emptyList<SpendEntry>(), BudgetGuard.parseLedger(null))
+    }
+
+    // ---- 예산 초과 알림: 넘은 한도와 남은 한도 ----
+
+    @Test fun `only the daily limit is exceeded`() {
+        val led = listOf(e(324, 100, 4000))
+        assertEquals(
+            BudgetOverrun.Daily(remaining = 1000),
+            BudgetGuard.overrun(led, today = 100, round = 325, attempt = 10_000, daily = 5000, weekly = 150_000),
+        )
+    }
+
+    @Test fun `only the per-round limit is exceeded`() {
+        val led = listOf(e(325, 99, 3000))
+        assertEquals(
+            BudgetOverrun.Round(remaining = 2000),
+            BudgetGuard.overrun(led, today = 100, round = 325, attempt = 10_000, daily = 150_000, weekly = 5000),
+        )
+    }
+
+    @Test fun `both limits are exceeded`() {
+        val led = listOf(e(325, 100, 3000))
+        assertEquals(
+            BudgetOverrun.Both(daily = 2000, round = 2000),
+            BudgetGuard.overrun(led, today = 100, round = 325, attempt = 10_000, daily = 5000, weekly = 5000),
+        )
+    }
+
+    @Test fun `remaining limit is clamped at zero and counts the unsettled PENDING`() {
+        val led = listOf(e(325, 100, 8000))
+        assertEquals(
+            BudgetOverrun.Both(daily = 0, round = 0),
+            BudgetGuard.overrun(led, today = 100, round = 325, attempt = 10_000, daily = 5000, weekly = 5000),
+        )
+        assertEquals(
+            BudgetOverrun.Daily(remaining = 5000),
+            BudgetGuard.overrun(emptyList(), today = 100, round = 325, attempt = 10_000, daily = 10_000, weekly = 150_000, pending = e(325, 100, 5000)),
+        )
+    }
+
+    @Test fun `an attempt within both limits has no overrun`() {
+        assertNull(BudgetGuard.overrun(listOf(e(325, 100, 5000)), today = 100, round = 325, attempt = 10_000, daily = 15_000, weekly = 15_000))
+    }
+
+    @Test fun `overrun agrees with check`() {
+        val led = listOf(e(325, 100, 3000), e(324, 99, 2000))
+        for (attempt in listOf(0, 1000, 2000, 5000, 10_000)) for (daily in listOf(0, 3000, 5000, 15_000)) for (weekly in listOf(0, 3000, 5000, 15_000)) {
+            for (pending in listOf(null, e(325, 100, 5000))) {
+                assertEquals(
+                    "attempt=$attempt daily=$daily weekly=$weekly pending=$pending",
+                    BudgetGuard.check(led, 100, 325, attempt, daily, weekly, pending),
+                    BudgetGuard.overrun(led, 100, 325, attempt, daily, weekly, pending) == null,
+                )
+            }
+        }
     }
 }
