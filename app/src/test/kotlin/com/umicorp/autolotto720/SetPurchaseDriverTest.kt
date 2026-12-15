@@ -233,9 +233,7 @@ class SetPurchaseDriverTest {
         val r = buy(3)
 
         assertEquals(5, r.tickets.size)
-        val stop = r.stop as SetStop.Unknown
-        assertEquals(2, stop.set)
-        assertTrue(isUnknownResultMessage(stop.cause.message))
+        assertEquals(SetStop.Unknown(2), r.stop)
         assertFalse(r.recordFailed)
         assertEquals(2, site.connPro)
         assertEquals(2, site.autoNo)   // 세트 3 미시도

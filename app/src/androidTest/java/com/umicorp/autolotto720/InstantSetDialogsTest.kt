@@ -51,7 +51,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.io.IOException
 import java.time.LocalDateTime
 import java.util.Locale
 
@@ -197,7 +196,7 @@ class InstantSetDialogsTest {
     }
 
     @Test fun setTwoUnknownNeedsCheckingWithoutTheBuyMoreHint() {
-        showResult(PurchaseResult720(ROUND, set(A), 5_000, requestedSets = 3, stop = SetStop.Unknown(2, IOException("timeout"))))
+        showResult(PurchaseResult720(ROUND, set(A), 5_000, requestedSets = 3, stop = SetStop.Unknown(2)))
 
         assertShown(str(R.string.instantUnknownTitle))
         assertShown(str(R.string.setPartialSummary, ROUND, 3, 1, 5))

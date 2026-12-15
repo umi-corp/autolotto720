@@ -448,7 +448,7 @@ sealed interface SetStop {
     /** 세트 직전 PENDING 선기록 실패 — 보내지 않았다. */
     data object PendingWriteFailed : SetStop
     /** 결제 결과 불명. 원장에 기록하고 PENDING을 남겼다. */
-    data class Unknown(val set: Int, val cause: Exception) : SetStop
+    data class Unknown(val set: Int) : SetStop
     /** 세트 안 부분 완료(1~4매). 원장에 기록하고 PENDING을 남겼다. */
     data class InSetPartial(val set: Int) : SetStop
     /** 세트 사이 판매 마감 또는 회차 경계 — 보내지 않았다. */

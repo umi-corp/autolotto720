@@ -104,7 +104,7 @@ suspend fun buySets(
                 is PurchaseFailure.Unknown -> {
                     val recorded = record(pendingInLedger)
                     if (set == 1) throw SetResultUnknownException(e, recorded)
-                    return result(SetStop.Unknown(set, e), recordFailed = !recorded)
+                    return result(SetStop.Unknown(set), recordFailed = !recorded)
                 }
             }
         }

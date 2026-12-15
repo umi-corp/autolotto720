@@ -16,7 +16,6 @@ import com.umicorp.autolotto720.dhlottery.SetStop
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import java.io.IOException
 import java.time.LocalDateTime
 
 /** 여러 세트 구매 결과 → 제목 종류와 본문 줄(DESIGN 결정 7·11). */
@@ -81,7 +80,7 @@ class SetResultViewTest {
 
     @Test fun `unknown result of set 2 needs checking and counts set 2 as attempted`() {
         val result = PurchaseResult720(
-            round, set("482913"), 5_000, requestedSets = 3, stop = SetStop.Unknown(2, IOException("Read timed out")),
+            round, set("482913"), 5_000, requestedSets = 3, stop = SetStop.Unknown(2),
         )
 
         assertEquals(
@@ -100,7 +99,7 @@ class SetResultViewTest {
 
     @Test fun `unknown result of the last set has no remaining line`() {
         val result = PurchaseResult720(
-            round, set("482913"), 5_000, requestedSets = 2, stop = SetStop.Unknown(2, IOException("Read timed out")),
+            round, set("482913"), 5_000, requestedSets = 2, stop = SetStop.Unknown(2),
         )
 
         assertEquals(
@@ -179,7 +178,7 @@ class SetResultViewTest {
     @Test fun `the buy-more hint appears only for a server rejection or a low balance`() {
         val stops = listOf(
             SetStop.Rejected(DhlotteryException("거절")), SetStop.BalanceLow, SetStop.BalanceUnknown, SetStop.PendingWriteFailed,
-            SetStop.Unknown(2, IOException("timeout")), SetStop.InSetPartial(2), SetStop.SalesClosed, SetStop.Interrupted,
+            SetStop.Unknown(2), SetStop.InSetPartial(2), SetStop.SalesClosed, SetStop.Interrupted,
             SetStop.RecordFailed, null,
         )
 

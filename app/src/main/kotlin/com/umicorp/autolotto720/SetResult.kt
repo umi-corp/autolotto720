@@ -81,7 +81,7 @@ fun interruptedSetResult(progressRaw: String?, pendingRaw: String?, round: Int, 
     val tickets = p.numbers.flatMap { number -> (1..TICKETS_PER_SET).map { Ticket720(round, it, number, purchaseDate = at) } }
     val stop = when {
         p.done == p.sets -> null
-        parsePending(pendingRaw)?.round == round -> SetStop.Unknown(p.done + 1, IllegalStateException())
+        parsePending(pendingRaw)?.round == round -> SetStop.Unknown(p.done + 1)
         else -> SetStop.Interrupted
     }
     return PurchaseResult720(round, tickets, p.done * SET_PRICE, requestedSets = p.sets, stop = stop)
