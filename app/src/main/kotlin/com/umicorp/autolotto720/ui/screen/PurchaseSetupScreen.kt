@@ -643,16 +643,12 @@ fun PurchaseSetupScreen(modifier: Modifier = Modifier, onOpenBudgetSettings: () 
                                 overLimit -> context.getString(R.string.snackbarSaveSetsOverLimit, savedConfig.setCount)
                                 else -> context.getString(R.string.snackbarSaveSets, savedConfig.setCount)
                             }
-                            if (!overLimit) {
-                                snackbar.showSnackbar(message)
-                            } else if (snackbar.showSnackbar(
-                                    message,
-                                    actionLabel = context.getString(R.string.buttonBudgetSettings),
-                                    duration = SnackbarDuration.Long,
-                                ) == SnackbarResult.ActionPerformed
-                            ) {
-                                onOpenBudgetSettings()
-                            }
+                            val result = snackbar.showSnackbar(
+                                message,
+                                actionLabel = context.getString(R.string.buttonBudgetSettings).takeIf { overLimit },
+                                duration = if (overLimit) SnackbarDuration.Long else SnackbarDuration.Short,
+                            )
+                            if (result == SnackbarResult.ActionPerformed) onOpenBudgetSettings()
                         }
                     },
                     enabled = !locked && !saving && hydrated,
