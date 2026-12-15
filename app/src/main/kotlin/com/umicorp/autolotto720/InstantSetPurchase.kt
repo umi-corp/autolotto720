@@ -72,10 +72,3 @@ suspend fun instantBuySets(
         if (settled) confirmed else confirmed.copy(recordFailed = true)
     }
 }
-
-/** 결과 창의 세트 모드 본문. 내역으로 확증한 세트 1 결과는 뒤 세트를 사지 않았으므로 남은 세트 수를 덧붙인다. */
-fun instantSetResultView(result: PurchaseResult720): SetResultView {
-    val view = setResultView(result)
-    if (!result.confirmedByHistory || result.requestedSets <= 1) return view
-    return view.copy(lines = view.lines + SetResultLine.NotPurchased(result.requestedSets - 1))
-}

@@ -208,28 +208,4 @@ class InstantSetPurchaseTest {
 
         assertEquals(listOf(1 to 2, 2 to 2), started)
     }
-
-    @Test fun `history-confirmed set 1 of 3 tells the remaining 2 sets were not bought`() {
-        val r = buy(3, listOf(unknown), seen = tickets(5))
-
-        assertEquals(
-            SetResultView(
-                SetResultTitle.DONE,
-                listOf(
-                    SetResultLine.Summary(round, 1, 5),
-                    SetResultLine.Tickets(null, listOf(1, 2, 3, 4, 5), "574067"),
-                    SetResultLine.NotPurchased(2),
-                ),
-            ),
-            instantSetResultView(r),
-        )
-    }
-
-    @Test fun `a history-confirmed single set and every paid result keep the shared set view`() {
-        val single = PurchaseResult720(round, tickets(5), 5_000, confirmedByHistory = true)
-        val partial = PurchaseResult720(round, tickets(5), 5_000, requestedSets = 2, stop = SetStop.SalesClosed)
-
-        assertEquals(setResultView(single), instantSetResultView(single))
-        assertEquals(setResultView(partial), instantSetResultView(partial))
-    }
 }

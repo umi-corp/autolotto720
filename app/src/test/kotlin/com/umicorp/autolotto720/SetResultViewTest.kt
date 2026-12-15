@@ -202,6 +202,22 @@ class SetResultViewTest {
         )
     }
 
+    @Test fun `history-confirmed set 1 of 3 tells the remaining 2 sets were not bought`() {
+        val result = PurchaseResult720(round, set("482913"), 5_000, confirmedByHistory = true, requestedSets = 3)
+
+        assertEquals(
+            SetResultView(
+                SetResultTitle.DONE,
+                listOf(
+                    Summary(round, sets = 1, tickets = 5),
+                    full(null, "482913"),
+                    NotPurchased(sets = 2),
+                ),
+            ),
+            setResultView(result),
+        )
+    }
+
     // ---- 재실행 알림: 진행 기록 → 결과 ----
 
     private fun progress(sets: Int, numbers: List<String>, round: Int = this.round, owner: String = "umi") =

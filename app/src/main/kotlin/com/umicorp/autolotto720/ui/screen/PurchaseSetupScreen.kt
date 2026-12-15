@@ -128,9 +128,9 @@ import com.umicorp.autolotto720.data.limitWarning
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.Slot720
 import com.umicorp.autolotto720.dhlottery.Feature720
-import com.umicorp.autolotto720.instantSetResultView
 import com.umicorp.autolotto720.setGroupsText
 import com.umicorp.autolotto720.setResultLineText
+import com.umicorp.autolotto720.setResultView
 import com.umicorp.autolotto720.ui.appViewModel
 import com.umicorp.autolotto720.ui.theme.LgAmber
 import com.umicorp.autolotto720.ui.theme.LgTeal
@@ -1560,7 +1560,7 @@ internal fun InstantPurchaseDialogs(
 /** 세트 모드 결과 창. 내역으로 확증한 결과는 기존 "구매 확인됨" 제목과 안내를 쓴다. */
 @Composable
 private fun SetResultDialog(state: InstantState.Success, onDismiss: () -> Unit) {
-    val view = remember(state.result) { instantSetResultView(state.result) }
+    val view = remember(state.result) { setResultView(state.result) }
     val title = when {
         state.result.confirmedByHistory -> R.string.instantSuccessTitleFromHistory
         view.title == SetResultTitle.DONE -> R.string.instantSuccessTitle

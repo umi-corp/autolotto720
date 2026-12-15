@@ -45,14 +45,23 @@ sealed interface SetFailReason {
 
 data class SetResultView(val title: SetResultTitle, val lines: List<SetResultLine>)
 
-/** 세트 모드 결과 → 제목 종류와 본문 줄. 결과 창·예약 구매 알림·홈 카드의 세트 줄은 모두 여기서 나온다. */
+/**
+ * 세트 모드 결과 → 제목 종류와 본문 줄. 결과 창·예약 구매 알림·홈 카드의 세트 줄은 모두 여기서 나온다.
+ * 내역으로 확증한 세트 1 결과는 뒤 세트를 사지 않았으므로 남은 세트 수를 덧붙인다.
+ */
 fun setResultView(result: PurchaseResult720): SetResultView {
     val ticketLines = result.tickets.groupBy { it.number }.entries.mapIndexed { i, (number, tickets) ->
         SetResultLine.Tickets(if (result.confirmedByHistory) null else i + 1, tickets.map { it.jo }.sorted(), number)
     }
     val full = ticketLines.count { it.groups.size == TICKETS_PER_SET }
+    val notBoughtAfterHistory = listOfNotNull(
+        SetResultLine.NotPurchased(result.requestedSets - 1).takeIf { result.confirmedByHistory && result.requestedSets > 1 },
+    )
     val stop = result.stop?.takeUnless { it == SetStop.RecordFailed && full == result.requestedSets }
-        ?: return SetResultView(SetResultTitle.DONE, listOf(SetResultLine.Summary(result.round, full, result.tickets.size)) + ticketLines)
+        ?: return SetResultView(
+            SetResultTitle.DONE,
+            listOf(SetResultLine.Summary(result.round, full, result.tickets.size)) + ticketLines + notBoughtAfterHistory,
+        )
     val inDoubt = stop is SetStop.Unknown || stop is SetStop.InSetPartial
     val remaining = result.requestedSets - full - if (inDoubt) 1 else 0
     val notPurchased = listOfNotNull(SetResultLine.NotPurchased(remaining).takeIf { remaining > 0 })
