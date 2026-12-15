@@ -1,6 +1,7 @@
 package com.umicorp.autolotto720.scheduler
 
 import com.umicorp.autolotto720.PendingWriteFailedException
+import com.umicorp.autolotto720.SetResultTitle
 import com.umicorp.autolotto720.SetResultUnknownException
 import com.umicorp.autolotto720.dhlottery.DhlotteryException
 import com.umicorp.autolotto720.dhlottery.PartialFailure
@@ -148,5 +149,16 @@ class AutoPurchaseWorkerTest {
         assertFalse(retryable(SetResultUnknownException(IOException("Read timed out"), recorded = true)))
         assertFalse(retryable(DhlotteryException("세트 주문 생성 실패(code=302): 판매 마감")))
         assertFalse(retryable(IllegalStateException("unexpected")))
+    }
+
+    // ---------- 세트 결과 알림 ID (기존 ID 유지: 완료=1, 확인 필요=2) ----------
+
+    @Test fun `a set result that needs checking reuses the check-needed notification id`() {
+        assertEquals(2, AutoPurchaseWorker.setNotificationId(SetResultTitle.CHECK_NEEDED))
+    }
+
+    @Test fun `complete and partial set results reuse the purchase notification id`() {
+        assertEquals(1, AutoPurchaseWorker.setNotificationId(SetResultTitle.DONE))
+        assertEquals(1, AutoPurchaseWorker.setNotificationId(SetResultTitle.PARTIAL))
     }
 }

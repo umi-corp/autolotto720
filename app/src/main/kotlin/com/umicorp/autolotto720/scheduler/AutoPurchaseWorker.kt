@@ -122,7 +122,7 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
             SetResultTitle.PARTIAL -> R.string.notifyPartialTitle
             SetResultTitle.CHECK_NEEDED -> R.string.notifyCheckNeededTitle
         }
-        notifyAndRecord(c.getString(title), view.lines.joinToString("\n") { setResultLineText(c, it) }, 1, tab = Notifications.TAB_HISTORY)
+        notifyAndRecord(c.getString(title), view.lines.joinToString("\n") { setResultLineText(c, it) }, setNotificationId(view.title), tab = Notifications.TAB_HISTORY)
     }
 
     private fun budgetBody(c: Context, round: Int, attempt: Int, overrun: BudgetOverrun): String {
@@ -381,6 +381,9 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 store.clearSetProgress()
             }
         }
+
+        /** 세트 결과 알림 ID. 기존 자동구매 성공(1)·결과 확인(2) ID를 그대로 쓴다. */
+        internal fun setNotificationId(title: SetResultTitle): Int = if (title == SetResultTitle.CHECK_NEEDED) 2 else 1
 
         /** 세트 1 예외의 실패 단계 — PENDING 선기록 실패만 무결제라 재시도 단계다. */
         internal fun setFailureStep(e: Exception): String = if (e is PendingWriteFailedException) "pending_write" else "purchase"
