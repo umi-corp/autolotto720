@@ -5,10 +5,15 @@ import com.umicorp.autolotto720.data.SecureStore
 import com.umicorp.autolotto720.data.Ticket720
 import com.umicorp.autolotto720.dhlottery.PartialFailure
 import com.umicorp.autolotto720.dhlottery.PurchaseResult720
+import com.umicorp.autolotto720.dhlottery.Round720
 import com.umicorp.autolotto720.dhlottery.SetStop
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import java.time.Clock
+import java.time.ZonedDateTime
+import kotlin.coroutines.cancellation.CancellationException
 
 /** 모든조 세트 1개(5개 조 × 1,000원). */
 const val SET_PRICE = 5000
@@ -42,8 +47,18 @@ suspend fun buySets(
 
     for (set in 1..count) {
         if (set >= 2) {
-            val b = balance()
-            if (b == null || b < SET_PRICE) break
+            if (!currentCoroutineContext().isActive) return result(SetStop.Interrupted)
+            val now = ZonedDateTime.now(clock)
+            if (Round720.isSalesClosed(now) || Round720.getUpcomingDrawRound(now) != round) return result(SetStop.SalesClosed)
+            val b = try {
+                balance()
+            } catch (e: CancellationException) {
+                return result(SetStop.Interrupted)
+            } catch (e: Exception) {
+                null
+            }
+            if (b == null) return result(SetStop.BalanceUnknown)
+            if (b < SET_PRICE) return result(SetStop.BalanceLow)
         }
         onSetStart(set, count)
         if (!runCatching { store.setPendingPurchase(pendingJson(round, epochDay, SET_PRICE, owner = owner)) }.getOrDefault(false)) {
@@ -51,13 +66,22 @@ suspend fun buySets(
         }
         val r = try {
             purchase(NumberConfig720.empty().copy(setMode = true), round)
+        } catch (e: CancellationException) {
+            runCatching { store.clearPendingPurchase() }
+            if (set == 1) throw e
+            return result(SetStop.Interrupted)
         } catch (e: Exception) {
             when (classifyPurchaseFailure(e)) {
                 is PurchaseFailure.Rejected -> {
                     runCatching { store.clearPendingPurchase() }
-                    throw e
+                    if (set == 1) throw e
+                    return result(SetStop.Rejected(e))
                 }
-                is PurchaseFailure.Unknown -> throw SetResultUnknownException(e, recorded = record(pendingInLedger))
+                is PurchaseFailure.Unknown -> {
+                    val recorded = record(pendingInLedger)
+                    if (set == 1) throw SetResultUnknownException(e, recorded)
+                    return result(SetStop.Unknown(set, e), recordFailed = !recorded)
+                }
             }
         }
         paid += r.tickets

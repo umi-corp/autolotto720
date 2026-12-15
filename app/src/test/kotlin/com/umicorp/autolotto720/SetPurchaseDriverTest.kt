@@ -12,7 +12,15 @@ import com.umicorp.autolotto720.dhlottery.PurchaseResult720
 import com.umicorp.autolotto720.dhlottery.PurchaseService720
 import com.umicorp.autolotto720.dhlottery.Round720
 import com.umicorp.autolotto720.dhlottery.SetStop
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -25,6 +33,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -64,7 +73,7 @@ class SetPurchaseDriverTest {
         balance: suspend () -> Int? = { 50_000 },
         onSetStart: (Int, Int) -> Unit = { _, _ -> },
     ): PurchaseResult720 {
-        val service = PurchaseService720(AuthService(session), session, fixed)
+        val service = service()
         return buySets(
             count, round, DAY, OWNER, on, clock,
             purchase = { config, r -> service.purchase(config, r) },
@@ -73,6 +82,8 @@ class SetPurchaseDriverTest {
             onSetStart = onSetStart,
         )
     }
+
+    private fun service() = PurchaseService720(AuthService(session), session, fixed)
 
     private fun ledgerInRound(s: SecureStore = store) = BudgetGuard.spentInRound(BudgetGuard.parseLedger(s.getSpendLedger()), round)
 
@@ -183,6 +194,193 @@ class SetPurchaseDriverTest {
         assertEquals(1, site.autoNo)
         assertEquals(5000, ledgerInRound())
         assertTrue(parsePendingLedgerOk(store.getPendingPurchase()))
+    }
+
+    // ---------- 세트 1 뒤 멈춤: 산 세트는 기록하고 뒤 세트는 사지 않는다 ----------
+
+    @Test fun `set 2 rejected before payment returns set 1 with the rejection`() = runBlocking {
+        site.orderRejected += 2
+
+        val r = buy(3)
+
+        assertEquals(5, r.tickets.size)
+        val stop = r.stop as SetStop.Rejected
+        assertTrue(stop.cause.message!!.startsWith("세트 주문 생성 실패"))
+        assertEquals(1, site.connPro)
+        assertEquals(2, site.autoNo)
+        assertEquals(round, store.getLastPurchasedRound())
+        assertEquals(5000, ledgerInRound())
+        assertNull(store.getPendingPurchase())
+    }
+
+    @Test fun `set 2 unknown returns set 1, stops, and leaves PENDING marked in the ledger`() = runBlocking {
+        site.connProReply[2] = { html() }
+
+        val r = buy(3)
+
+        assertEquals(5, r.tickets.size)
+        val stop = r.stop as SetStop.Unknown
+        assertEquals(2, stop.set)
+        assertTrue(isUnknownResultMessage(stop.cause.message))
+        assertFalse(r.recordFailed)
+        assertEquals(2, site.connPro)
+        assertEquals(2, site.autoNo)   // 세트 3 미시도
+        assertEquals(10_000, ledgerInRound())
+        assertEquals(SpendEntry(round, DAY, 5000), parsePending(store.getPendingPurchase()))
+        assertTrue(parsePendingLedgerOk(store.getPendingPurchase()))
+    }
+
+    @Test fun `set 2 partial (3 tickets) returns the confirmed 8 and stops`() = runBlocking {
+        site.connProReply[2] = { n -> enc(setResponse(n, rows = 3)) }
+
+        val r = buy(3)
+
+        assertEquals(8, r.tickets.size)
+        assertEquals(SetStop.InSetPartial(2), r.stop)
+        assertEquals(2, site.connPro)
+        assertEquals(10_000, ledgerInRound())
+        assertTrue(parsePendingLedgerOk(store.getPendingPurchase()))
+    }
+
+    @Test fun `sales close between sets sends nothing for later sets`() = runBlocking {
+        clock.now = ZonedDateTime.of(2026, 7, 16, 16, 58, 0, 0, Round720.KST).toInstant()
+        val thisRound = Round720.getUpcomingDrawRound(ZonedDateTime.now(clock))
+        site.onRequest = { path, _ -> if (path == "/connPro.do") clock.now = clock.now.plusSeconds(120) }   // 17:00 넘김
+
+        val r = buySets(3, thisRound, DAY, OWNER, store, clock, { c, rd -> service().purchase(c, rd) }, { balanceCalls++; 50_000 })
+
+        assertEquals(5, r.tickets.size)
+        assertEquals(SetStop.SalesClosed, r.stop)
+        assertEquals(1, site.autoNo)
+        assertEquals(0, balanceCalls)
+        assertNull(store.getPendingPurchase())
+    }
+
+    @Test fun `round boundary between sets sends nothing for later sets`() = runBlocking {
+        site.onRequest = { path, _ -> if (path == "/connPro.do") clock.now = clock.now.plusSeconds(7 * 24 * 3600) }
+
+        val r = buy(2)
+
+        assertEquals(5, r.tickets.size)
+        assertEquals(SetStop.SalesClosed, r.stop)
+        assertEquals(1, site.autoNo)
+        assertNull(store.getPendingPurchase())
+    }
+
+    // ---------- 세트 2부터는 직전 잔액을 확인한다 ----------
+
+    @Test fun `balance of exactly 5,000 before set 2 lets set 2 proceed`() = runBlocking {
+        val r = buy(2, balance = { 5000 })
+
+        assertEquals(10, r.tickets.size)
+        assertNull(r.stop)
+        assertEquals(2, site.connPro)
+    }
+
+    @Test fun `balance 4,999 before set 2 stops as a rejection without sending`() = runBlocking {
+        val r = buy(2, balance = { 4999 })
+
+        assertEquals(5, r.tickets.size)
+        assertEquals(SetStop.BalanceLow, r.stop)
+        assertEquals(1, site.autoNo)
+        assertEquals(5000, ledgerInRound())
+        assertNull(store.getPendingPurchase())
+    }
+
+    @Test fun `unreadable balance before set 2 stops before payment without sending`() = runBlocking {
+        for (read in listOf<suspend () -> Int?>({ null }, { throw IOException("timeout") })) {
+            disk.clear(); site.autoNo = 0; site.connPro = 0
+
+            val r = buy(2, balance = read)
+
+            assertEquals(5, r.tickets.size)
+            assertEquals(SetStop.BalanceUnknown, r.stop)
+            assertEquals(1, site.autoNo)
+            assertEquals(5000, ledgerInRound())
+            assertNull(store.getPendingPurchase())
+        }
+    }
+
+    @Test fun `charged but still short - 7,000 then 2,000 stops set 3 as a rejection, not unknown`() = runBlocking {
+        val seen = ArrayDeque(listOf(7000, 2000))   // 세트 2 직전, 세트 3 직전
+
+        val r = buy(3, balance = { seen.removeFirst() })
+
+        assertEquals(10, r.tickets.size)
+        assertEquals(SetStop.BalanceLow, r.stop)
+        assertEquals(2, site.connPro)
+        assertEquals(2, balanceCalls)
+        assertEquals(10_000, ledgerInRound())
+        assertNull(store.getPendingPurchase())
+    }
+
+    // ---------- 세트 사이 취소(WorkManager 중단 신호) ----------
+
+    /** [path] 요청을 세트 [set]에서 받는 순간 구매 코루틴을 취소하고 끝까지 기다린다. */
+    private fun cancelAt(path: String, set: Int, block: suspend () -> PurchaseResult720): Pair<PurchaseResult720?, Throwable?> {
+        val buyer = CompletableDeferred<Job>()
+        site.onRequest = { p, k -> if (p == path && k == set) runBlocking { buyer.await().cancel() } }
+        return inJob(buyer, block)
+    }
+
+    /** [block]을 별도 Job에서 돌려 결과나 예외를 받는다(그 Job이 취소돼도 테스트 스레드는 취소되지 않는다). */
+    private fun inJob(
+        buyer: CompletableDeferred<Job> = CompletableDeferred(),
+        block: suspend () -> PurchaseResult720,
+    ): Pair<PurchaseResult720?, Throwable?> = runBlocking {
+        var result: PurchaseResult720? = null
+        var thrown: Throwable? = null
+        val job = launch(Dispatchers.Default) {
+            try { result = block() } catch (e: Throwable) { thrown = e }
+        }
+        buyer.complete(job)
+        job.join()
+        result to thrown
+    }
+
+    @Test fun `cancel during set 1 payment keeps set 1 and never starts set 2`() {
+        val (r, thrown) = cancelAt("/connPro.do", 1) { buy(2) }
+
+        assertNull(thrown)
+        assertEquals(5, r!!.tickets.size)
+        assertEquals(SetStop.Interrupted, r.stop)
+        assertEquals(1, site.autoNo)
+        assertEquals(1, site.connPro)
+        assertEquals(0, balanceCalls)
+        assertEquals(round, store.getLastPurchasedRound())
+        assertEquals(5000, ledgerInRound())
+        assertNull(store.getPendingPurchase())
+    }
+
+    @Test fun `cancel inside set 2 before payment clears that set's PENDING and returns set 1`() {
+        val (r, thrown) = cancelAt("/makeAutoNo.do", 2) { buy(3) }
+
+        assertNull(thrown)
+        assertEquals(5, r!!.tickets.size)
+        assertEquals(SetStop.Interrupted, r.stop)
+        assertEquals(1, site.orders)
+        assertEquals(1, site.connPro)
+        assertEquals(5000, ledgerInRound())
+        assertNull(store.getPendingPurchase())
+    }
+
+    @Test fun `cancel while reading the balance before set 2 is an interruption, not an unknown balance`() {
+        val (r, thrown) = inJob { buy(2, balance = { currentCoroutineContext().job.cancel(); yield(); 50_000 }) }
+
+        assertNull(thrown)
+        assertEquals(SetStop.Interrupted, r!!.stop)
+        assertEquals(1, site.autoNo)
+        assertNull(store.getPendingPurchase())
+    }
+
+    @Test fun `cancel inside set 1 before payment rethrows and clears PENDING`() {
+        val (r, thrown) = cancelAt("/makeAutoNo.do", 1) { buy(2) }
+
+        assertNull(r)
+        assertTrue(thrown is CancellationException)
+        assertEquals(0, site.connPro)
+        assertNull(store.getPendingPurchase())
+        assertEquals(0, ledgerInRound())
     }
 
     // ---------- 테스트 서버 ----------
