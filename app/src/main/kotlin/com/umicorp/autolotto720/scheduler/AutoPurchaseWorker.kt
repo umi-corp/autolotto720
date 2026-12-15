@@ -182,7 +182,7 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                     },
                 )) {
                     AutoReEntry.SalesClosed -> {
-                        // Doze 지연 등으로 목 17:00 이후 실행돼 스킵 — 침묵 종료 대신 통지한다(R2 N7). 다음 주 알람은 계속 재등록.
+                        // Doze 지연으로 목 17:00 이후에 실행될 수 있다.
                         notifyAndRecord(
                             "⚠️ AutoLotto720 자동구매 건너뜀",
                             "판매 마감 시간(목 17:00) 이후 실행되어 이번 회차 자동구매를 건너뛰었습니다. 구매 시각 설정을 확인해주세요.",
@@ -390,11 +390,8 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
 
         /** 결제 전 재진입 판단: 판매 마감 → 회차 가드(계정 스코프 회차 [scopedRound]) → PENDING 가드. */
         internal fun reEntry(now: ZonedDateTime, scopedRound: () -> Int, pendingRaw: () -> String?): AutoReEntry {
-            // 판매마감 가드(R2 N2 — 좁은 창만): 다가오는 회차의 추첨일이 오늘이고 17:00 이후면 스킵.
-            // 19:05 추첨 후엔 다가오는 회차가 다음 주로 롤오버되므로(추첨일≠오늘) 이 가드를 통과해 정상 구매된다.
             if (isSalesClosed(now)) return AutoReEntry.SalesClosed
             // 회차 멱등 가드: Worker 재실행(프로세스 킬 후 WorkManager 재스케줄)·중복 알람에도 같은 회차 재구매 방지.
-            // 계정 스코프(F4) — 다른 계정 기록이면 이 계정 기준 미구매로 보고 통과(즉시 구매와 동일 판정).
             if (isRoundAlreadyPurchased(now, scopedRound())) return AutoReEntry.AlreadyPurchased
             val round = Round720.getUpcomingDrawRound(now)
             // 직전 자동구매 결과 불명(PENDING 잔존)이면 같은 회차 재구매 금지 — 내역 확인 유도.
