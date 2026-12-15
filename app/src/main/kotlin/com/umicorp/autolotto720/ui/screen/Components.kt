@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -46,10 +47,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,6 +69,7 @@ import com.umicorp.autolotto720.ui.theme.LgWarnInkDark
 import com.umicorp.autolotto720.ui.theme.MotionSpecs
 import com.umicorp.autolotto720.ui.theme.ctaGradient
 import com.umicorp.autolotto720.ui.theme.heroGradient
+import com.umicorp.autolotto720.ui.util.localizedJoLabel
 import com.umicorp.autolotto720.ui.util.notificationsEnabled
 import com.umicorp.autolotto720.ui.util.openAppNotificationSettings
 import kotlinx.coroutines.delay
@@ -95,15 +99,27 @@ fun JoNumberDisplay(
     ballPopKey: Any? = null,   // null=정적(내역). 비null(예: 회차)=홈 등장 시 볼별 스태거 팝인(645 동일).
     ballSize: Dp = 30.dp,      // 22.dp=내역 헤더 미니볼(645 미니볼 포트) — 본문 티켓 행(30)과 위계 분리.
 ) {
+    val labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+    val groupLabels = (1..5).map { localizedJoLabel(it) }
+    val labelMinWidth = if (joLabel in groupLabels) {
+        val textMeasurer = rememberTextMeasurer()
+        val widestLabel = remember(textMeasurer, groupLabels, labelStyle) {
+            groupLabels.maxOf { textMeasurer.measure(it, style = labelStyle).size.width }
+        }
+        with(LocalDensity.current) { widestLabel.toDp() }
+    } else {
+        0.dp
+    }
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
                 .clip(CircleShape)
                 .background(accent)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+                .widthIn(min = labelMinWidth),
             contentAlignment = Alignment.Center,
         ) {
-            Text(joLabel, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+            Text(joLabel, color = Color.White, style = labelStyle)
         }
         Spacer(Modifier.width(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
