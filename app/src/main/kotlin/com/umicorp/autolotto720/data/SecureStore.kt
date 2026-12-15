@@ -218,11 +218,10 @@ class SecureStore internal constructor(context: Context, preferences: SharedPref
      * (회차, 소유 계정)을 **한 Editor·한 commit()으로 원자 저장** — 부분 기록(회차만/소유만) 방지.
      * commit() 반환값을 그대로 돌려주어(비동기 apply 아님) 호출부가 영속 성공을 확인할 수 있게 한다.
      */
-    fun setLastPurchase(round: Int, userId: String): Boolean =
-        prefs.edit()
-            .putString(SecureKeys.LAST_PURCHASED_ROUND, round.toString())
-            .putString(SecureKeys.LAST_PURCHASE_OWNER, userId)
-            .commit()
+    fun setLastPurchase(round: Int, userId: String): Boolean = prefs.edit().putLastPurchase(round, userId).commit()
+
+    private fun SharedPreferences.Editor.putLastPurchase(round: Int, owner: String): SharedPreferences.Editor =
+        putString(SecureKeys.LAST_PURCHASED_ROUND, round.toString()).putString(SecureKeys.LAST_PURCHASE_OWNER, owner)
 
     // === 예산 한도 (사용자 설정, 원 단위) ===
 
@@ -259,8 +258,7 @@ class SecureStore internal constructor(context: Context, preferences: SharedPref
     fun recordSet(round: Int, owner: String, epochDay: Long, amount: Int, pending: String?, progress: String?): Boolean {
         val ledger = ledgerWith(round, epochDay, amount)
         val e = prefs.edit()
-            .putString(SecureKeys.LAST_PURCHASED_ROUND, round.toString())
-            .putString(SecureKeys.LAST_PURCHASE_OWNER, owner)
+            .putLastPurchase(round, owner)
             .putString(SecureKeys.SPEND_LEDGER, ledger)
         if (pending == null) e.remove(SecureKeys.PENDING_PURCHASE) else e.putString(SecureKeys.PENDING_PURCHASE, pending)
         if (progress != null) e.putString(SecureKeys.SET_PROGRESS, progress)
