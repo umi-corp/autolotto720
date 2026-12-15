@@ -1531,7 +1531,6 @@ internal fun InstantPurchaseDialogs(
             onDismiss = onDismiss,
         )
         is InstantState.BudgetExceeded -> {
-            // 첫 줄(이번 금액)은 굵게, 둘째 줄(한도 두 값)은 작게.
             val body = stringResource(
                 R.string.instantBudgetExceededBody, formatNumber(state.attempt), formatNumber(state.daily), formatNumber(state.weekly),
             ).split("\n", limit = 2)
