@@ -159,11 +159,6 @@ class SecureStore internal constructor(context: Context, preferences: SharedPref
 
     fun getAutoEnabled(): Boolean = read(SecureKeys.AUTO_ENABLED) == "true"
 
-    fun setAutoGames(games: Int) = putString(SecureKeys.AUTO_GAMES, games.toString())
-
-    /** int.tryParse(val ?? '') ?? 0 와 동일. */
-    fun getAutoGames(): Int = read(SecureKeys.AUTO_GAMES)?.toIntOrNull() ?: 0
-
     // === "번호" 탭 설정 (NumberConfig720 JSON) ===
 
     /** committed 5슬롯+폴백정책+revision JSON 저장. 저장은 구매를 무장하지 않는다(게이트·동의 별개).

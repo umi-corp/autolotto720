@@ -197,12 +197,10 @@
     <string name="slotModeLabel">スロット別</string>
     <string name="modeSwitchToSet">全組セットに切り替えました — スロットゲームは初期化されます。保存を押して適用してください。</string>
     <string name="modeSwitchToSlot">スロット別に切り替えました — 全組セットが解除されます。スロットを設定して保存してください。</string>
-    <string name="setModeInfo">5組すべて同じ番号1枚ずつ · ₩5,000 · 自動割当</string>
     <string name="setModeConfirm">第%1$d回 · 全組セット · 5枚 · ₩5,000 · 自動</string>
     <string name="sectionBudget">💰 予算上限</string>
     <string name="budgetDailyLabel">1日の購入上限</string>
     <string name="budgetWeeklyLabel">抽選ごとの購入上限</string>
-    <string name="budgetExceeded">購入上限に達しました (1日 ₩%1$s · 抽選 ₩%2$s)</string>
     <string name="buttonConfirm">確認</string>
     <string name="sectionDonation">開発者を応援する</string>
     <string name="donationTitle">コーヒー1杯おごる</string>
@@ -452,7 +450,6 @@
     <string name="setsConfigured">全組セット %1$dセット設定済み</string>
     <string name="budgetDialogNumbersTotal">番号タブ合計：抽選ごと ₩%1$s</string>
     <string name="notifyPartialTitle">⚠️ AutoLotto720 自動購入の一部完了</string>
-    <string name="cdSetPreview">%1$dセット、セットごとに新しい番号</string>
     <string name="cdGoToNumbersTab">番号タブへ移動</string>
     <string name="notifyAutoPurchaseDoneTitle">🎰 AutoLotto720 自動購入完了</string>
     <string name="notifyCheckNeededTitle">⚠️ AutoLotto720 確認が必要</string>

@@ -66,7 +66,6 @@ class MultiSetStringsTest {
         "setsConfigured" to "%1\$d",
         "budgetDialogNumbersTotal" to "%1\$s",
         "notifyPartialTitle" to "",
-        "cdSetPreview" to "%1\$d",
         "cdGoToNumbersTab" to "",
         "notifyAutoPurchaseDoneTitle" to "",
         "notifyCheckNeededTitle" to "",

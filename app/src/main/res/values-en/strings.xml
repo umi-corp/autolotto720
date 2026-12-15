@@ -197,12 +197,10 @@
     <string name="slotModeLabel">Per slot</string>
     <string name="modeSwitchToSet">Switched to All-groups set — slot games are cleared. Tap Save to apply.</string>
     <string name="modeSwitchToSlot">Switched to Per slot — All-groups set is turned off. Set up slots and save.</string>
-    <string name="setModeInfo">Same number in all 5 groups · ₩5,000 · auto-assigned</string>
     <string name="setModeConfirm">Round %1$d · All-groups set · 5 tickets · ₩5,000 · auto</string>
     <string name="sectionBudget">💰 Budget Limit</string>
     <string name="budgetDailyLabel">Daily budget limit</string>
     <string name="budgetWeeklyLabel">Per-draw budget limit</string>
-    <string name="budgetExceeded">Budget limit reached (daily ₩%1$s · draw ₩%2$s)</string>
     <string name="buttonConfirm">OK</string>
     <string name="sectionDonation">Support Developer</string>
     <string name="donationTitle">Buy Me a Coffee</string>
@@ -452,7 +450,6 @@
     <string name="setsConfigured">All-groups set: %1$d set(s)</string>
     <string name="budgetDialogNumbersTotal">Numbers tab total: ₩%1$s per draw</string>
     <string name="notifyPartialTitle">⚠️ AutoLotto720 auto-purchase partially complete</string>
-    <string name="cdSetPreview">%1$d set(s), a new number per set</string>
     <string name="cdGoToNumbersTab">Go to the Numbers tab</string>
     <string name="notifyAutoPurchaseDoneTitle">🎰 AutoLotto720 auto-purchase complete</string>
     <string name="notifyCheckNeededTitle">⚠️ AutoLotto720 check needed</string>

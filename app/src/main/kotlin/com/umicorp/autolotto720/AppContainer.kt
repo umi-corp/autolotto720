@@ -106,9 +106,6 @@ class AppContainer(context: Context) {
     private val _autoEnabled = MutableStateFlow(false)
     val autoEnabled: StateFlow<Boolean> = _autoEnabled.asStateFlow()
 
-    private val _autoGames = MutableStateFlow(0)
-    val autoGames: StateFlow<Int> = _autoGames.asStateFlow()
-
     // "번호" 탭 설정(5슬롯 sealed 상태·폴백정책). 화면 하이드레이션의 단일 출처.
     private val _numberConfig = MutableStateFlow(NumberConfig720.empty())
     val numberConfig: StateFlow<NumberConfig720> = _numberConfig.asStateFlow()
@@ -186,7 +183,6 @@ class AppContainer(context: Context) {
     /** SecureStore → 플로우. 네트워크 없음. 전 키를 먼저 읽고 일괄 반영(부분 하이드레이션 방지). */
     private suspend fun loadSettings() = withContext(Dispatchers.IO) {
         val autoEnabled = store.getAutoEnabled()
-        val autoGames = store.getAutoGames()
         val numberConfig = loadNumberConfig()
         val day = store.getAutoPurchaseDay()
         val hour = store.getAutoPurchaseHour()
@@ -208,7 +204,6 @@ class AppContainer(context: Context) {
             store.setLastPurchase(recordedRound, currentUser!!)
 
         _autoEnabled.value = autoEnabled
-        _autoGames.value = autoGames
         _numberConfig.value = numberConfig
         _autoPurchaseDay.value = day
         _autoPurchaseHour.value = hour
@@ -780,11 +775,6 @@ class AppContainer(context: Context) {
         }
     }
 
-    suspend fun setAutoGames(n: Int) = withContext(Dispatchers.IO) {
-        _autoGames.value = n
-        store.setAutoGames(n)
-    }
-
     // === "번호" 탭 설정 (§10 마이그레이션·§3 sanitize) ===
 
     /**
@@ -804,7 +794,7 @@ class AppContainer(context: Context) {
     }
 
     /**
-     * committed 5슬롯+폴백정책 영속화. revision은 단조 증가(원복해도 신규). 게임 수(autoGames)도 함께 반영.
+     * committed 5슬롯+폴백정책 영속화. revision은 단조 증가(원복해도 신규).
      * **저장이 구매를 무장하지 않는다** — autoEnabled/게이트/동의는 건드리지 않는다(설계 §9, 안전조건).
      *
      * [configMutex]를 **IO 전환 전에** 잡아(호출자가 Main.immediate에서 순차 launch하므로) launch 순서=저장 순서를
@@ -824,10 +814,6 @@ class AppContainer(context: Context) {
             val ok = store.setNumberConfig(next.toJson())
             if (ok) {
                 _numberConfig.value = next   // commit 성공 후에만 반영(낙관 갱신 금지)
-                // 게임 수는 설정된(non-Unset) 슬롯 수와 동기화(설정 화면 표기·구 워커 매수 키 정합). 구매 활성화 아님.
-                // ponytail: 임시 브리지 — 게이트 오픈 후 워커가 numberConfig를 단일 출처로 삼으면 이 autoGames 미러링은 제거 예정.
-                _autoGames.value = next.gameCount
-                store.setAutoGames(next.gameCount)
             }
             ok
         }
@@ -895,7 +881,6 @@ class AppContainer(context: Context) {
             _isLoggedIn.value = false
             _balance.value = null
             _autoEnabled.value = false
-            _autoGames.value = 0
             _numberConfig.value = NumberConfig720.empty()
             _autoPurchaseDay.value = 5
             _autoPurchaseHour.value = 9
