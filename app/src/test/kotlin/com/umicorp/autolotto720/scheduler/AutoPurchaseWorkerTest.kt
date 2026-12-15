@@ -1,5 +1,7 @@
 package com.umicorp.autolotto720.scheduler
 
+import com.umicorp.autolotto720.PendingWriteFailedException
+import com.umicorp.autolotto720.SetResultUnknownException
 import com.umicorp.autolotto720.dhlottery.DhlotteryException
 import com.umicorp.autolotto720.dhlottery.PartialFailure
 import com.umicorp.autolotto720.dhlottery.Round720
@@ -132,5 +134,19 @@ class AutoPurchaseWorkerTest {
 
     @Test fun `round_guard-tagged failure is retryable`() {
         assertFalse(AutoPurchaseWorker.isAmbiguousFailure("[round_guard] 알 수 없는 오류"))
+    }
+
+    // ---------- 세트 1 예외 → 단계 (PENDING 선기록 실패만 재시도) ----------
+
+    private fun retryable(e: Exception) = !AutoPurchaseWorker.isAmbiguousFailure("[${AutoPurchaseWorker.setFailureStep(e)}] ${e.message}")
+
+    @Test fun `a failed PENDING write before set 1 is retryable because nothing was sent`() {
+        assertTrue(retryable(PendingWriteFailedException()))
+    }
+
+    @Test fun `an unknown result, a rejection or anything unexpected from set 1 is never retried`() {
+        assertFalse(retryable(SetResultUnknownException(IOException("Read timed out"), recorded = true)))
+        assertFalse(retryable(DhlotteryException("세트 주문 생성 실패(code=302): 판매 마감")))
+        assertFalse(retryable(IllegalStateException("unexpected")))
     }
 }

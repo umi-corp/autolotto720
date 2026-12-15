@@ -3,15 +3,25 @@ package com.umicorp.autolotto720.scheduler
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.umicorp.autolotto720.PendingWriteFailedException
 import com.umicorp.autolotto720.PurchaseFailure
+import com.umicorp.autolotto720.R
+import com.umicorp.autolotto720.SetResultTitle
+import com.umicorp.autolotto720.SetResultView
 import com.umicorp.autolotto720.accountScopedRound
 import com.umicorp.autolotto720.attemptAmount
+import com.umicorp.autolotto720.buySets
 import com.umicorp.autolotto720.charge.AutoChargeStep
+import com.umicorp.autolotto720.charge.ChargeNotifier
 import com.umicorp.autolotto720.classifyPurchaseFailure
+import com.umicorp.autolotto720.interruptedSetResult
 import com.umicorp.autolotto720.parsePending
 import com.umicorp.autolotto720.pendingJson
+import com.umicorp.autolotto720.setResultLineText
+import com.umicorp.autolotto720.setResultView
 import com.umicorp.autolotto720.data.AutoRunRecord
 import com.umicorp.autolotto720.data.BudgetGuard
+import com.umicorp.autolotto720.data.BudgetOverrun
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.SecureStore
 import com.umicorp.autolotto720.data.SpendEntry
@@ -27,6 +37,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.time.Clock
 import java.time.LocalDate
 import java.time.ZonedDateTime
 import kotlin.coroutines.cancellation.CancellationException
@@ -101,6 +112,28 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
         Notifications.show(ctx, title, body, id, tab = tab)
     }
 
+    /** 저장된 앱 언어의 문구 컨텍스트. */
+    private fun texts(): Context = ChargeNotifier.localized(ctx, store.getLanguage())
+
+    private fun notifySets(view: SetResultView) {
+        val c = texts()
+        val title = when (view.title) {
+            SetResultTitle.DONE -> R.string.notifyAutoPurchaseDoneTitle
+            SetResultTitle.PARTIAL -> R.string.notifyPartialTitle
+            SetResultTitle.CHECK_NEEDED -> R.string.notifyCheckNeededTitle
+        }
+        notifyAndRecord(c.getString(title), view.lines.joinToString("\n") { setResultLineText(c, it) }, 1, tab = Notifications.TAB_HISTORY)
+    }
+
+    private fun budgetBody(c: Context, round: Int, attempt: Int, overrun: BudgetOverrun): String {
+        fun won(amount: Int) = Notifications.formatThousands(amount.toLong())
+        return when (overrun) {
+            is BudgetOverrun.Round -> c.getString(R.string.notifyBudgetRoundBody, round, won(attempt), won(overrun.remaining))
+            is BudgetOverrun.Daily -> c.getString(R.string.notifyBudgetDailyBody, round, won(attempt), won(overrun.remaining))
+            is BudgetOverrun.Both -> c.getString(R.string.notifyBudgetBothBody, round, won(attempt), won(overrun.daily), won(overrun.round))
+        }
+    }
+
     /** 원본 `_executeAutoPurchase` 포트. 실패 시 `[step] 메시지`로 감싸 던진다(doWork의 매핑이 사용). */
     private suspend fun executeAutoPurchase() {
         var step = "init"
@@ -112,7 +145,7 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
             // 공유하는 임계구역(PurchaseLock). Worker 재실행·중복 알람·번호 탭 즉시 구매·로그인 경합에도
             // 같은 회차를 두 번 사거나 기록이 다른 계정으로 어긋나지 않는다. 잔액 조회·알림은 락 밖(아래).
             step = "read_credentials"
-            val (result, requestedGames) = PurchaseLock.mutex.withLock {
+            val (result, config) = PurchaseLock.mutex.withLock {
                 // 앞선 실행이 충전 결과를 쓰기 전에 끝났으면 무엇보다 먼저 미확인·정지로 바꾼다(기능을 꺼도).
                 step = "charge_recover"
                 AutoChargeStep.recoverStale(ctx, store)
@@ -124,6 +157,8 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 val autoEnabled = store.getAutoEnabled()
                 // 번호 탭 설정(조/번호)을 단일 출처로 — 슬롯별 자동/반자동/수동을 그대로 산다(매수만이 아님).
                 val config = NumberConfig720.fromJson(store.getNumberConfig()) ?: NumberConfig720.empty()
+                val now = ZonedDateTime.now(Round720.KST)
+                noticeInterruptedSets(store, now, userId, ::notifySets)
 
                 if (!autoEnabled || userId == null || password == null) return
                 if (config.gameCount == 0) return
@@ -132,8 +167,6 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 // ponytail: 구매 계약(AES, pension.js) 미확보 — 게이트 켜지기 전까지 조용히 무동작(재시도 없음).
                 // Feature720.PURCHASE_ENABLED=true로 뒤집히면 아래 가드부터 정상 작동한다.
                 if (!Feature720.PURCHASE_ENABLED) return
-
-                val now = ZonedDateTime.now(Round720.KST)
 
                 step = "sales_close_guard"
                 // round는 이후 모든 경로에 동일 회차로 주입(TOCTOU 제거)
@@ -161,7 +194,7 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                     AutoReEntry.AlreadyPurchased -> return
                     AutoReEntry.PendingUnresolved -> {
                         notifyAndRecord(
-                            "⚠️ AutoLotto720 확인 필요",
+                            texts().getString(R.string.notifyCheckNeededTitle),
                             "직전 자동구매 결과가 확인되지 않았습니다. 구매 내역을 확인해주세요.",
                             2,
                             tab = Notifications.TAB_HISTORY,
@@ -176,13 +209,10 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 // 결제 진입 전, 미결 PENDING까지 더해 일/회차 한도 검사(초과 시 미결제·미기록·미커밋).
                 val attempt = attemptAmount(config)
                 val ledger = BudgetGuard.parseLedger(store.getSpendLedger())
-                if (!BudgetGuard.check(ledger, today, round, attempt, store.getDailyBudget(), store.getWeeklyBudget(), pending)) {
-                    notifyAndRecord(
-                        "ℹ️ AutoLotto720 예산 한도",
-                        "설정한 예산 한도에 도달해 이번 회차 자동구매를 건너뛰었습니다.",
-                        2,
-                        tab = Notifications.TAB_SETTINGS,
-                    )
+                val overrun = BudgetGuard.overrun(ledger, today, round, attempt, store.getDailyBudget(), store.getWeeklyBudget(), pending)
+                if (overrun != null) {
+                    val c = texts()
+                    notifyAndRecord(c.getString(R.string.notifyBudgetTitle), budgetBody(c, round, attempt, overrun), 2, tab = Notifications.TAB_SETTINGS)
                     return
                 }
 
@@ -197,6 +227,33 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                         "예치금 자동 충전 단계에서 멈춰 이번 회차 자동구매를 건너뛰었습니다. 설정의 예치금 자동 충전 › 충전 기록을 확인해주세요.",
                     )
                     return
+                }
+
+                if (config.setMode) {
+                    step = "purchase"
+                    val service = PurchaseService720(auth, session)
+                    val r = try {
+                        buySets(
+                            count = config.setCount,
+                            round = round,
+                            epochDay = today,
+                            owner = userId,
+                            store = store,
+                            clock = Clock.system(Round720.KST),
+                            purchase = { cfg, rd -> service.purchase(cfg, rd) },
+                            balance = { auth.getBalance() },
+                            writeProgress = true,
+                        )
+                    } catch (e: Exception) {
+                        step = setFailureStep(e)
+                        throw e
+                    }
+                    if (r.recordFailed) {
+                        step = "commit"
+                        store.setAutoEnabled(false)
+                        throw Exception("회차 기록 저장에 실패했습니다.")
+                    }
+                    return@withLock r to config
                 }
 
                 step = "pending_write"
@@ -261,11 +318,16 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                     val resolvable = r.partialFailure == null || classifyPurchaseFailure(r.partialFailure!!.cause) is PurchaseFailure.Rejected
                     if (resolvable) store.clearPendingPurchase()   // commit+원장 반영 완료 & 미확정 게임 없음 → PENDING 해제
                 }
-                r to config.gameCount
+                r to config
             }
 
             step = "notify"
-            if (result.tickets.isEmpty()) {
+            if (config.setMode) {
+                withContext(NonCancellable) {
+                    notifySets(setResultView(result))
+                    runCatching { store.clearSetProgress() }
+                }
+            } else if (result.tickets.isEmpty()) {
                 // 지정번호 점유 + '구매 포기' 정책 → 산 게임 없음. 오류가 아니라 정책상 정상 결과이므로 안내만.
                 notifyAndRecord(
                     "ℹ️ AutoLotto720 이번 회차 미구매",
@@ -275,9 +337,9 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 )
             } else {
                 val ticketLines = result.tickets.joinToString("\n") { "${it.jo}조 ${it.number}" }
-                val partialLine = purchaseWarning(requestedGames - result.tickets.size, result.partialFailure)
+                val partialLine = purchaseWarning(config.gameCount - result.tickets.size, result.partialFailure)
                 notifyAndRecord(
-                    "🎰 AutoLotto720 자동 구매 완료!",
+                    texts().getString(R.string.notifyAutoPurchaseDoneTitle),
                     "제 ${result.round}회 · ${result.tickets.size}게임\n$ticketLines$partialLine",
                     1,
                     tab = Notifications.TAB_HISTORY,
@@ -309,6 +371,19 @@ class AutoPurchaseWorker(context: Context, params: WorkerParameters) : Coroutine
                 append(reason)
             }
         }
+
+        /** 앞선 실행이 남긴 세트 진행 기록을 한 번 알리고 지운다. 다른 회차·계정·손상 기록은 알림 없이 지운다. */
+        internal fun noticeInterruptedSets(store: SecureStore, now: ZonedDateTime, userId: String?, notify: (SetResultView) -> Unit) {
+            runCatching {
+                val raw = store.getSetProgress() ?: return
+                interruptedSetResult(raw, store.getPendingPurchase(), Round720.getUpcomingDrawRound(now), userId, now.toLocalDateTime())
+                    ?.let { notify(setResultView(it)) }
+                store.clearSetProgress()
+            }
+        }
+
+        /** 세트 1 예외의 실패 단계 — PENDING 선기록 실패만 무결제라 재시도 단계다. */
+        internal fun setFailureStep(e: Exception): String = if (e is PendingWriteFailedException) "pending_write" else "purchase"
 
         /** 결제 전 재진입 판단: 판매 마감 → 회차 가드(계정 스코프 회차 [scopedRound]) → PENDING 가드. */
         internal fun reEntry(now: ZonedDateTime, scopedRound: () -> Int, pendingRaw: () -> String?): AutoReEntry {

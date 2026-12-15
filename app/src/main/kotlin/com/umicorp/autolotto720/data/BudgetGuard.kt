@@ -6,6 +6,13 @@ import org.json.JSONObject
 /** 지출 원장 1건 — 시도 단위. amount=시도 금액(성공/부분/불명 공통, 보수 기록). */
 data class SpendEntry(val round: Int, val epochDay: Long, val amount: Int)
 
+/** 시도 금액이 넘은 한도와 그 남은 한도(한도 − 쓴 금액 − 미결 PENDING, 0 미만은 0). */
+sealed interface BudgetOverrun {
+    data class Daily(val remaining: Int) : BudgetOverrun
+    data class Round(val remaining: Int) : BudgetOverrun
+    data class Both(val daily: Int, val round: Int) : BudgetOverrun
+}
+
 /**
  * 예산 가드(순수) — 일/회차(주간) 시도 금액 합산으로 결제 진입을 허용/차단한다.
  * 720은 주 1회 추첨이라 "주간" = 회차(round) 집계. 보수 원칙: 시도 금액을 미리 더해 검사한다.
@@ -29,6 +36,22 @@ object BudgetGuard {
         val pRound = if (pending?.round == round) pending.amount else 0
         return spentToday(entries, today) + pToday + attempt <= daily &&
             spentInRound(entries, round) + pRound + attempt <= weekly
+    }
+
+    /** [check]가 막는 시도의 넘은 한도. [check]가 허용하면 null. */
+    fun overrun(entries: List<SpendEntry>, today: Long, round: Int, attempt: Int, daily: Int, weekly: Int, pending: SpendEntry? = null): BudgetOverrun? {
+        val usedToday = spentToday(entries, today) + if (pending?.epochDay == today) pending.amount else 0
+        val usedInRound = spentInRound(entries, round) + if (pending?.round == round) pending.amount else 0
+        val leftToday = maxOf(0, daily - usedToday)
+        val leftInRound = maxOf(0, weekly - usedInRound)
+        val overDaily = usedToday + attempt > daily
+        val overRound = usedInRound + attempt > weekly
+        return when {
+            overDaily && overRound -> BudgetOverrun.Both(leftToday, leftInRound)
+            overDaily -> BudgetOverrun.Daily(leftToday)
+            overRound -> BudgetOverrun.Round(leftInRound)
+            else -> null
+        }
     }
 
     /** 시도 금액을 원장에 추가하고 today-7 이전 항목을 정리해 반환(순수 — 저장은 호출부). */
