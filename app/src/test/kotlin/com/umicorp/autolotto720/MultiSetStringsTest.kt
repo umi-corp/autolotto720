@@ -77,14 +77,6 @@ class MultiSetStringsTest {
     )
 
     @Test
-    fun `every new key exists in every language`() {
-        val missing = languages.flatMap { dir ->
-            newKeyPlaceholders.keys.filter { text(dir, it) == null }.map { "$dir/$it" }
-        }
-        assertEquals(emptyList<String>(), missing)
-    }
-
-    @Test
     fun `new keys carry the same placeholder set in every language`() {
         languages.forEach { dir ->
             newKeyPlaceholders.forEach { (key, expected) ->

@@ -73,13 +73,14 @@ class InstantSetPurchaseTest {
         assertNull(instantSetCount(extra = true, extraSet = false, config = null))
     }
 
+    private fun attempt(extraSet: Boolean = false, config: NumberConfig720? = null, ledger: List<SpendEntry> = emptyList(), daily: Int = 10_000) =
+        instantAttempt(
+            extra = extraSet, extraSet = extraSet, autoGames = 0, config = config,
+            ledger = ledger, today = today, round = round, daily = daily, weekly = 10_000, pending = null,
+        )
+
     @Test fun `budget exception carries the total of every set and both limits`() {
-        val e = runCatching {
-            instantAttempt(
-                extra = false, extraSet = false, autoGames = 0, config = sets(3),
-                ledger = emptyList(), today = today, round = round, daily = 10_000, weekly = 10_000, pending = null,
-            )
-        }.exceptionOrNull() as BudgetExceededException
+        val e = runCatching { attempt(config = sets(3)) }.exceptionOrNull() as BudgetExceededException
 
         assertEquals(15_000, e.attempt)
         assertEquals(10_000, e.daily)
@@ -89,21 +90,8 @@ class InstantSetPurchaseTest {
     @Test fun `extra set is checked at 5,000 against what was already spent`() {
         val spent = listOf(SpendEntry(round, today, 5_000))
 
-        assertEquals(
-            5_000,
-            instantAttempt(
-                extra = true, extraSet = true, autoGames = 0, config = null,
-                ledger = spent, today = today, round = round, daily = 10_000, weekly = 10_000, pending = null,
-            ),
-        )
-        assertTrue(
-            runCatching {
-                instantAttempt(
-                    extra = true, extraSet = true, autoGames = 0, config = null,
-                    ledger = spent, today = today, round = round, daily = 5_000, weekly = 10_000, pending = null,
-                )
-            }.exceptionOrNull() is BudgetExceededException,
-        )
+        assertEquals(5_000, attempt(extraSet = true, ledger = spent))
+        assertTrue(runCatching { attempt(extraSet = true, ledger = spent, daily = 5_000) }.exceptionOrNull() is BudgetExceededException)
     }
 
     @Test fun `set 1 unknown with three sets requested is confirmed by history against one set, not the total`() {
