@@ -386,13 +386,15 @@ class PurchaseService720(
         val sincePreviousMs = lastPaymentEndedAt?.let { (System.nanoTime() - it) / 1_000_000 }
         payments++
         var sent = false
+        var httpStatus: Int? = null
         var reply = emptyList<String>()
         try {
             val text = session.postOnce(session.el(path), body, elHeaders(), onSend = { sent = true }).use { response ->
+                httpStatus = response.code
                 reply = listOf("HTTP ${response.code}")
                 response.body?.string().orEmpty().also { reply = describeReply(response, it, account) }
             }
-            val json = decode(path, text, jses) ?: throw DhlotteryException(UNREADABLE_PAYMENT_MESSAGE)
+            val json = decode(path, text, jses) ?: throw DhlotteryException(unreadablePayment(httpStatus))
             val code = json.optString("resultCode")
             if (code !in SUCCESS_CODES) throw DhlotteryException(rejectionMessage(code, json))
             return read(json)
@@ -400,7 +402,7 @@ class PurchaseService720(
             if (!sent) throw e
             val known = e as? DhlotteryException
             throw PaymentUnknownException(
-                message = known?.message ?: UNREADABLE_PAYMENT_MESSAGE,
+                message = known?.message ?: unreadablePayment(httpStatus),
                 cause = e,
                 tickets = tickets,
                 diagnosis = PaymentDiagnosis(
@@ -411,6 +413,9 @@ class PurchaseService720(
             lastPaymentEndedAt = System.nanoTime()
         }
     }
+
+    private fun unreadablePayment(httpStatus: Int?): String =
+        "서버 응답 오류 (${listOfNotNull(ApiConstants.CONN_PRO_720, httpStatus?.let { "HTTP $it" }).joinToString(", ")}) — 결과 불명, 재시도 금지"
 
     /** 결제 전 el 암호화 단계 실행: 평문 → q(암호문, 이중 인코딩) POST → 응답 `{q}` 복호화 → JSON. */
     private fun encStep(path: String, plain: String): JSONObject {
@@ -466,7 +471,6 @@ class PurchaseService720(
 
     private companion object {
         const val UNIT_PRICE = 1000
-        const val UNREADABLE_PAYMENT_MESSAGE = "서버 응답 오류 (${ApiConstants.CONN_PRO_720}) — 결과 불명, 재시도 금지"
         const val BEFORE_PAYMENT_MESSAGE = "동행복권 서버 응답을 읽지 못해 결제 전에 멈췄고 결제되지 않았습니다."
         val LONG_NUMBER = Regex("\\d{6}")
         val SUCCESS_CODES = setOf("100")   // 실측 확정된 완료만. 110/120은 Task 8 전까지 결과 불명으로 처리.
