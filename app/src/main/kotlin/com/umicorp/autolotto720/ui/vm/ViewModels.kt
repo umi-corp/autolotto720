@@ -14,6 +14,7 @@ import com.umicorp.autolotto720.data.Slot720
 import com.umicorp.autolotto720.data.Ticket720
 import com.umicorp.autolotto720.data.WinningNumbers720
 import com.umicorp.autolotto720.data.summarize
+import com.umicorp.autolotto720.dhlottery.PartialFailure
 import com.umicorp.autolotto720.dhlottery.PurchaseResult720
 import com.umicorp.autolotto720.dhlottery.Round720
 import kotlinx.coroutines.Dispatchers
@@ -158,7 +159,8 @@ class PurchaseSetupViewModel(private val container: AppContainer) : ViewModel() 
         data class BudgetExceeded(val attempt: Int, val daily: Int, val weekly: Int) : InstantState
         /** [guardSaved]=false: 결제 성공했으나 로컬 회차 가드 저장 실패 — 예약 자동구매 중단됨(경고 병기). [setMode]=세트 단위 결과 창. */
         data class Success(val result: PurchaseResult720, val guardSaved: Boolean = true, val setMode: Boolean = false) : InstantState
-        data class Error(val message: String?, val unknown: Boolean) : InstantState
+        /** [failure]=결과 불명으로 끝난 구매의 게임 수 구분. 직전 구매가 불명이라 막힌 경우는 null. */
+        data class Error(val message: String?, val unknown: Boolean, val failure: PartialFailure? = null) : InstantState
     }
 
     private val _instantState = MutableStateFlow<InstantState>(InstantState.Idle)
@@ -253,7 +255,7 @@ class PurchaseSetupViewModel(private val container: AppContainer) : ViewModel() 
             } catch (e: AppContainer.RoundChangedException) {
                 InstantState.RoundChanged                            // 구매 요청 없이 취소됨
             } catch (e: AppContainer.PurchaseResultUnknownException) {
-                InstantState.Error(message = null, unknown = true)
+                InstantState.Error(message = null, unknown = true, failure = e.failure)
             } catch (e: BudgetExceededException) {
                 // 값만 상태로 넘기고 문구는 컴포저블이 stringResource로 해석 — 인앱 언어 오버라이드 반영.
                 InstantState.BudgetExceeded(e.attempt, e.daily, e.weekly)

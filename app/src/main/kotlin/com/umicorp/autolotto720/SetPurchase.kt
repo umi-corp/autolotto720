@@ -24,7 +24,14 @@ const val SET_PRICE = TICKETS_PER_SET * UNIT_PRICE.toInt()
 class PendingWriteFailedException : Exception("결제 준비에 실패했습니다. 다시 시도해주세요.")
 
 /** 세트 1 결과 불명. 메시지는 원인 그대로다. [recorded]=회차 가드·원장·PENDING(원장 반영) commit 성공 여부. */
-class SetResultUnknownException(cause: Exception, val recorded: Boolean) : Exception(cause.message ?: cause.toString(), cause)
+class SetResultUnknownException(override val cause: Exception, val recorded: Boolean) : Exception(cause.message ?: cause.toString(), cause)
+
+/** 산 세트 없이 세트 1이 결과 불명으로 끝난 결과. 뒤 세트는 시도하지 않았다. */
+fun SetResultUnknownException.toResult(round: Int, sets: Int): PurchaseResult720 =
+    PurchaseResult720(round, emptyList(), 0, unknownSet(cause, notTriedSets = sets - 1), requestedSets = sets, stop = SetStop.Unknown(1))
+
+private fun unknownSet(cause: Exception, notTriedSets: Int) =
+    PartialFailure(unknownGames = TICKETS_PER_SET, notTriedGames = notTriedSets * TICKETS_PER_SET, cause = cause)
 
 /**
  * 모든조 세트를 [count]개 차례로 산다. 세트마다 PENDING(5,000원) 선기록 → [purchase] 1회 → [SecureStore.recordSet] 한 commit.
@@ -104,7 +111,7 @@ suspend fun buySets(
                 is PurchaseFailure.Unknown -> {
                     val recorded = record(pendingInLedger)
                     if (set == 1) throw SetResultUnknownException(e, recorded)
-                    return result(SetStop.Unknown(set), recordFailed = !recorded)
+                    return result(SetStop.Unknown(set), recordFailed = !recorded, partial = unknownSet(e, notTriedSets = count - set))
                 }
             }
         }

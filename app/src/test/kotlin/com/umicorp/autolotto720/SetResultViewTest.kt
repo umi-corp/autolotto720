@@ -300,4 +300,16 @@ class SetResultViewTest {
         assertNull(interruptedSetResult("{not json", null, round, "umi", at))
         assertNull(interruptedSetResult(null, pendingThisRound, round, "umi", at))
     }
+
+    @Test fun `scheduled set 1 unknown asks to check it and says the later sets were not bought`() {
+        val r = SetResultUnknownException(java.io.IOException("x"), recorded = true).toResult(round, sets = 3)
+
+        assertEquals(
+            SetResultView(
+                SetResultTitle.CHECK_NEEDED,
+                listOf(SetResultLine.PartialSummary(round, 3, 0, 0), SetResultLine.Unknown(1), SetResultLine.NotPurchased(2)),
+            ),
+            setResultView(r),
+        )
+    }
 }

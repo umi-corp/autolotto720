@@ -6,7 +6,7 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import kotlin.coroutines.cancellation.CancellationException
 
-class DhlotteryException(message: String) : Exception(message)
+open class DhlotteryException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
  * 동행복권 로그인/세션 서비스 (Flutter AuthService 포트).

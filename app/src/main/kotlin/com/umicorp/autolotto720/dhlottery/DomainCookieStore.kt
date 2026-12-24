@@ -18,9 +18,17 @@ class DomainCookieStore {
     // freeze된 쿠키명은 Set-Cookie로 갱신하지 않는다 — 720 구매 4단계 동안 el JSESSIONID를 고정해
     // 주문(makeOrderNo)과 결제(connPro)가 같은 세션에 묶이게 한다(서버 세션 회전 시 주문 유실 방지).
     private val frozen = HashSet<String>()
+    private val rotated = HashSet<String>()
 
     @Synchronized
-    fun freeze(name: String) { frozen.add(name) }
+    fun freeze(name: String) {
+        frozen.add(name)
+        rotated.remove(name)
+    }
+
+    /** [name]이 고정된 뒤 서버가 다른 값을 보낸 적이 있는가. */
+    @Synchronized
+    fun wasRotated(name: String): Boolean = name in rotated
 
     @Synchronized
     fun unfreeze(name: String) { frozen.remove(name) }
@@ -54,7 +62,10 @@ class DomainCookieStore {
             if (eqIdx < 1) continue
             val name = mainPart.substring(0, eqIdx).trim()
             val value = mainPart.substring(eqIdx + 1).trim()
-            if (name in frozen) continue  // 고정된 쿠키(구매 중 JSESSIONID)는 회전 무시
+            if (name in frozen) {  // 고정된 쿠키(구매 중 JSESSIONID)는 회전 무시
+                if (value != cookieValue(requestHost, name)) rotated.add(name)
+                continue
+            }
 
             var domain = requestHost
             val lower = cookie.lowercase()

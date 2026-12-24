@@ -4,7 +4,11 @@ import com.umicorp.autolotto720.PendingWriteFailedException
 import com.umicorp.autolotto720.SetResultTitle
 import com.umicorp.autolotto720.SetResultUnknownException
 import com.umicorp.autolotto720.dhlottery.DhlotteryException
+import com.umicorp.autolotto720.data.Ticket720
 import com.umicorp.autolotto720.dhlottery.PartialFailure
+import com.umicorp.autolotto720.dhlottery.PaymentDiagnosis
+import com.umicorp.autolotto720.dhlottery.PaymentUnknownException
+import com.umicorp.autolotto720.dhlottery.PurchaseResult720
 import com.umicorp.autolotto720.dhlottery.Round720
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -32,36 +37,59 @@ class AutoPurchaseWorkerTest {
     @Test fun `four skipped games are reported after one ticket was purchased`() {
         assertEquals(
             "\n⚠️ 나머지 4게임은 구매되지 않았습니다. 내역을 확인해주세요.",
-            AutoPurchaseWorker.purchaseWarning(unconfirmedGames = 4, failure = null),
+            AutoPurchaseWorker.purchaseWarning(missingGames = 4, failure = null),
         )
     }
 
-    @Test fun `skipped games are distinct from an unknown payment result`() {
-        val warning = AutoPurchaseWorker.purchaseWarning(
-            unconfirmedGames = 4,
-            failure = PartialFailure(failedGames = 3, cause = IOException("Read timed out")),
-        )
+    private val unknown = PaymentUnknownException(
+        "서버 응답 오류 (/connPro.do) — 결과 불명, 재시도 금지", null, tickets = listOf("2:123456"),
+        diagnosis = PaymentDiagnosis(listOf("HTTP 503"), null, 2, 400, false),
+    )
+
+    private fun run(tickets: Int, failure: PartialFailure?) = PurchaseResult720(
+        348, (1..tickets).map { Ticket720(348, it, "123456", purchaseDate = LocalDateTime.MIN) }, tickets * 1_000, failure,
+    )
+
+    @Test fun `bought, unknown and untried games are told apart`() {
         assertEquals(
-            "\n⚠️ 1게임은 구매되지 않았습니다." +
-                "\n⚠️ 나머지 3게임은 결과를 확인하지 못했습니다. 내역을 확인해주세요.",
-            warning,
+            "제 348회 · 1게임\n1조 123456" +
+                "\n⚠️ 1게임은 결과를 확인하지 못했습니다. 내역을 확인해주세요." +
+                "\n⚠️ 3게임은 구매를 시도하지 않았습니다." +
+                "\n사유: 서버 응답 오류 (/connPro.do) — 결과 불명, 재시도 금지",
+            AutoPurchaseWorker.gamesBody(run(1, PartialFailure(unknownGames = 1, notTriedGames = 3, cause = unknown)), requestedGames = 5),
         )
     }
 
-    @Test fun `partial failure carries its reason`() {
+    @Test fun `first payment unknown says nothing was bought and one game is unknown`() {
+        assertEquals(
+            "제 348회 · 0게임" +
+                "\n⚠️ 1게임은 결과를 확인하지 못했습니다. 내역을 확인해주세요." +
+                "\n⚠️ 4게임은 구매를 시도하지 않았습니다." +
+                "\n사유: 서버 응답 오류 (/connPro.do) — 결과 불명, 재시도 금지",
+            AutoPurchaseWorker.gamesBody(run(0, PartialFailure(unknownGames = 1, notTriedGames = 4, cause = unknown)), requestedGames = 5),
+        )
+    }
+
+    @Test fun `skipped and rejected games are never counted as unknown`() {
         val warning = AutoPurchaseWorker.purchaseWarning(
-            unconfirmedGames = 4,
-            failure = PartialFailure(failedGames = 4, cause = DhlotteryException("주문 생성 실패(code=302): 판매 마감")),
+            missingGames = 4,
+            failure = PartialFailure(unknownGames = 0, rejectedGames = 1, notTriedGames = 2, cause = DhlotteryException("주문 생성 실패(code=302): 판매 마감")),
         )
         assertEquals(
-            "\n⚠️ 나머지 4게임은 구매되지 않았습니다. 내역을 확인해주세요." +
+            "\n⚠️ 2게임은 구매되지 않았습니다." +
+                "\n⚠️ 2게임은 구매를 시도하지 않았습니다." +
                 "\n사유: 주문 생성 실패(code=302): 판매 마감",
             warning,
         )
     }
 
+    @Test fun `balance after the attempt names only the side of the payment amount`() {
+        assertEquals("balance-after>=1000", unknown.balanceToken(1_000))
+        assertEquals("balance-after<1000", unknown.balanceToken(999))
+    }
+
     @Test fun `complete purchase has no warning`() {
-        assertEquals("", AutoPurchaseWorker.purchaseWarning(unconfirmedGames = 0, failure = null))
+        assertEquals("", AutoPurchaseWorker.purchaseWarning(missingGames = 0, failure = null))
     }
 
     private val kst = ZoneId.of("Asia/Seoul")
@@ -139,7 +167,7 @@ class AutoPurchaseWorkerTest {
 
     // ---------- 세트 1 예외 → 단계 (PENDING 선기록 실패만 재시도) ----------
 
-    private fun retryable(e: Exception) = !AutoPurchaseWorker.isAmbiguousFailure("[${AutoPurchaseWorker.setFailureStep(e)}] ${e.message}")
+    private fun retryable(e: Exception) = !AutoPurchaseWorker.isAmbiguousFailure("[${AutoPurchaseWorker.purchaseFailureStep(e)}] ${e.message}")
 
     @Test fun `a failed PENDING write before set 1 is retryable because nothing was sent`() {
         assertTrue(retryable(PendingWriteFailedException()))
@@ -160,5 +188,12 @@ class AutoPurchaseWorkerTest {
     @Test fun `complete and partial set results reuse the purchase notification id`() {
         assertEquals(1, AutoPurchaseWorker.setNotificationId(SetResultTitle.DONE))
         assertEquals(1, AutoPurchaseWorker.setNotificationId(SetResultTitle.PARTIAL))
+    }
+
+    @Test fun `failing to show the result never claims a purchase when nothing was confirmed`() {
+        val unknownOnly = run(0, PartialFailure(unknownGames = 1, notTriedGames = 4, cause = unknown))
+        assertEquals("purchase", AutoPurchaseWorker.notifyFailureStep(unknownOnly))
+        assertEquals("notify", AutoPurchaseWorker.notifyFailureStep(run(1, unknownOnly.partialFailure)))
+        assertEquals("notify", AutoPurchaseWorker.notifyFailureStep(run(5, null)))
     }
 }

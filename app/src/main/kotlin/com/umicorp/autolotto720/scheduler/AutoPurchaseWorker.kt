@@ -4,21 +4,21 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.umicorp.autolotto720.PendingWriteFailedException
-import com.umicorp.autolotto720.PurchaseFailure
 import com.umicorp.autolotto720.R
 import com.umicorp.autolotto720.SetResultTitle
+import com.umicorp.autolotto720.SetResultUnknownException
 import com.umicorp.autolotto720.SetResultView
 import com.umicorp.autolotto720.accountScopedRound
 import com.umicorp.autolotto720.attemptAmount
+import com.umicorp.autolotto720.buyGames
 import com.umicorp.autolotto720.buySets
 import com.umicorp.autolotto720.charge.AutoChargeStep
 import com.umicorp.autolotto720.charge.ChargeNotifier
-import com.umicorp.autolotto720.classifyPurchaseFailure
 import com.umicorp.autolotto720.interruptedSetResult
 import com.umicorp.autolotto720.parsePending
-import com.umicorp.autolotto720.pendingJson
 import com.umicorp.autolotto720.setResultLineText
 import com.umicorp.autolotto720.setResultView
+import com.umicorp.autolotto720.toResult
 import com.umicorp.autolotto720.data.AutoRunRecord
 import com.umicorp.autolotto720.data.BudgetGuard
 import com.umicorp.autolotto720.data.BudgetOverrun
@@ -30,6 +30,7 @@ import com.umicorp.autolotto720.dhlottery.DhlotteryException
 import com.umicorp.autolotto720.dhlottery.DhlotterySession
 import com.umicorp.autolotto720.dhlottery.Feature720
 import com.umicorp.autolotto720.dhlottery.PartialFailure
+import com.umicorp.autolotto720.dhlottery.PurchaseResult720
 import com.umicorp.autolotto720.dhlottery.PurchaseService720
 import com.umicorp.autolotto720.dhlottery.Round720
 import kotlinx.coroutines.NonCancellable
@@ -122,14 +123,25 @@ class AutoPurchaseWorker internal constructor(
     /** 저장된 앱 언어의 문구 컨텍스트. */
     private fun texts(): Context = ChargeNotifier.localized(ctx, store.getLanguage())
 
-    private fun notifySets(view: SetResultView) {
+    /** 문의할 때 보낼 진단 한 줄. 결제 결과를 모르는 실패가 아니면 빈 문자열. */
+    private fun diagnosisLine(failure: PartialFailure?): String =
+        failure?.payment?.let { "\n" + texts().getString(R.string.purchaseDiagnosis, it.diagnosis.toString()) }.orEmpty()
+
+    /** 알림을 띄운 뒤에 안 잔액은 홈의 마지막 결과에만 덧붙인다. */
+    private fun appendBalanceToRecord(failure: PartialFailure?, balance: Int) {
+        val token = failure?.payment?.balanceToken(balance) ?: return
+        runCatching { store.getLastAutoRun()?.let { store.setLastAutoRun(it.copy(body = "${it.body} · $token")) } }
+    }
+
+    private fun notifySets(view: SetResultView, failure: PartialFailure? = null) {
         val c = texts()
         val title = when (view.title) {
             SetResultTitle.DONE -> R.string.notifyAutoPurchaseDoneTitle
             SetResultTitle.PARTIAL -> R.string.notifyPartialTitle
             SetResultTitle.CHECK_NEEDED -> R.string.notifyCheckNeededTitle
         }
-        notifyAndRecord(c.getString(title), view.lines.joinToString("\n") { setResultLineText(c, it) }, setNotificationId(view.title), tab = Notifications.TAB_HISTORY)
+        val body = view.lines.joinToString("\n") { setResultLineText(c, it) } + diagnosisLine(failure)
+        notifyAndRecord(c.getString(title), body, setNotificationId(view.title), tab = Notifications.TAB_HISTORY)
     }
 
     private fun budgetBody(c: Context, round: Int, attempt: Int, overrun: BudgetOverrun): String {
@@ -165,7 +177,7 @@ class AutoPurchaseWorker internal constructor(
                 // 번호 탭 설정(조/번호)을 단일 출처로 — 슬롯별 자동/반자동/수동을 그대로 산다(매수만이 아님).
                 val config = NumberConfig720.fromJson(store.getNumberConfig()) ?: NumberConfig720.empty()
                 val now = ZonedDateTime.now(Round720.KST)
-                noticeInterruptedSets(store, now, userId, ::notifySets)
+                noticeInterruptedSets(store, now, userId) { notifySets(it) }
 
                 if (!autoEnabled || userId == null || password == null) return
                 if (config.gameCount == 0) return
@@ -236,105 +248,48 @@ class AutoPurchaseWorker internal constructor(
                     return
                 }
 
-                if (config.setMode) {
-                    step = "purchase"
-                    val service = PurchaseService720(auth, session)
-                    val r = try {
-                        buySets(
-                            count = config.setCount,
-                            round = round,
-                            epochDay = today,
-                            owner = userId,
-                            store = store,
-                            clock = Clock.system(Round720.KST),
-                            purchase = { cfg, rd -> service.purchase(cfg, rd) },
-                            balance = { auth.getBalance() },
-                            writeProgress = true,
-                        )
-                    } catch (e: Exception) {
-                        step = setFailureStep(e)
-                        throw e
-                    }
-                    if (r.recordFailed) {
-                        step = "commit"
-                        store.setAutoEnabled(false)
-                        throw Exception("회차 기록 저장에 실패했습니다.")
-                    }
-                    return@withLock r to config
-                }
-
-                step = "pending_write"
-                // connPro 진입 전 선기록 — 결과 불명·프로세스 사망 시 이 회차 재결제 차단. login(무결제) 뒤·purchase(connPro) 앞이라
-                // "connPro 진입 전 선기록" 불변식은 유지되고 즉시구매(login 뒤 선기록)와 대칭. login 일시 실패는 PENDING 없이 정상 재시도된다.
-                // 쓰기 실패는 무결제라 재시도 가능해야 하므로 별도 step([purchase] 접두 아님 → 비-ambiguous, N12).
-                // JSON은 즉시구매와 같은 헬퍼로 — 선기록 시점엔 원장 미반영이므로 ledgerOk=false(기본).
-                if (!store.setPendingPurchase(pendingJson(round, today, attempt, owner = userId))) {
-                    throw Exception("결제 준비에 실패했습니다.")   // 무결제 — 비-ambiguous라 재시도 가능
-                }
-
                 step = "purchase"
-                val purchaseService = PurchaseService720(auth, session)
+                val service = PurchaseService720(auth, session)
                 val r = try {
-                    purchaseService.purchase(config, round)   // round 주입(TOCTOU 제거)
-                } catch (purchaseError: Exception) {
-                    if (purchaseError is CancellationException) {
-                        runCatching { store.clearPendingPurchase() }
-                        throw purchaseError
-                    }
-                    when (classifyPurchaseFailure(purchaseError)) {
-                        is PurchaseFailure.Rejected -> runCatching { store.clearPendingPurchase() }   // 무결제 확정 — PENDING 해제(clear 예외가 서버 거절 메시지를 prefs 예외로 덮지 않게 방호, 즉시구매와 대칭)
-                        is PurchaseFailure.Unknown -> withContext(NonCancellable) {   // 결과 불명 — 가드 커밋 + 전액 원장 + PENDING 유지(즉시구매와 대칭, CE가 보상을 끊지 못하게)
-                            // money-path 방호: 원장/가드 commit 예외가 아래 [purchase] 래핑을 이탈하지 않게 runCatching(즉시구매와 대칭).
-                            runCatching { store.setLastPurchase(round, userId) }
-                            val ledgerOk = runCatching { store.recordSpend(round, today, attempt) }.getOrDefault(false)
-                            // 원장 반영 여부를 PENDING에 남긴다 — 이후 즉시구매·내역 탭의 해소가 기대 금액을 정확히
-                            // 계산하려면 필요하다(마커가 없으면 미기록으로 보수 평가돼 워커 PENDING이 잘 안 풀린다).
-                            if (ledgerOk) runCatching { store.setPendingPurchase(pendingJson(round, today, attempt, ledgerOk = true, owner = userId)) }
+                    if (config.setMode) {
+                        try {
+                            buySets(
+                                count = config.setCount,
+                                round = round,
+                                epochDay = today,
+                                owner = userId,
+                                store = store,
+                                clock = Clock.system(Round720.KST),
+                                purchase = { cfg, rd -> service.purchase(cfg, rd) },
+                                balance = { auth.getBalance() },
+                                writeProgress = true,
+                            )
+                        } catch (e: SetResultUnknownException) {
+                            e.toResult(round, config.setCount)
                         }
+                    } else {
+                        buyGames(config.gameCount, round, today, userId, store) { service.purchase(config, round) }
                     }
-                    // cause 보존 — 알림 문구가 연결 실패와 서버 거절을 구분하는 근거다.
-                    throw Exception(purchaseError.message ?: "$purchaseError", purchaseError)   // [purchase] 래핑 → 비재시도
+                } catch (e: Exception) {
+                    step = purchaseFailureStep(e)
+                    throw e
                 }
-
-                // 성공 원장+commit 보상은 취소 불가 구간에서 — CE가 커밋을 끊지 못하게(즉시구매와 대칭, F3).
-                withContext(NonCancellable) {
-                    // 확정 성공/부분 — 원장에 지출 기록(부분은 시도 전액). PENDING 해제는 아래 commit 성공 후.
-                    // money-path 방호: store.recordSpend(commit) 예외가 [commit] 커밋 경로를 이탈하지 않게 runCatching(즉시구매와 대칭).
-                    val ledgerOk = runCatching { store.recordSpend(round, today, if (r.partialFailure != null) attempt else r.amount) }.getOrDefault(false)
-
-                    // 성공 즉시 회차+계정 기록(commit) — 이후 재실행은 round_guard가 차단.
-                    // ponytail: 서버 처리~기록 사이 찰나에 킬되는 창은 남는다(중복결제 double-charge ceiling,
-                    // "autolotto 정책 그대로" 결정으로 수용) — unique work 직렬화 + [purchase] 비재시도 + PENDING 선기록이 방어.
-                    // 결제는 성공했으므로 기록 저장 실패는 [purchase]가 아닌 [commit]으로 분류 → "구매 실패" 오보 방지(R2 N6, 비재시도).
+                val boughtButNotRecorded = r.recordFailed && r.tickets.isNotEmpty()
+                if (boughtButNotRecorded) {
                     step = "commit"
-                    // 커밋 반환 확인(G2) — false면 디스크 가드 미기록 → 재실행 시 round_guard가 못 막아 중복결제.
-                    // 즉시구매와 동일 정책: [commit]로 분류(비재시도·성공 오보 금지) + 예약 자동구매 중단(재구매 차단). PENDING은 백업으로 유지.
-                    if (!store.setLastPurchase(round, userId)) {   // (회차, 계정) 원자 커밋 — 부분 기록 방지(F3).
-                        store.setAutoEnabled(false)                  // doWork 알람 재등록 게이트도 내려 재실행 차단
-                        throw Exception("회차 기록 저장에 실패했습니다.")   // step=commit → [commit] 래핑 → 비재시도
-                    }
-                    // 원장 저장 실패도 즉시구매(PurchaseRecordFailedException)와 대칭 — "자동 구매 완료"로 단정하지 않는다.
-                    // 회차 가드는 이미 커밋돼 재구매는 막히니 결제 성공은 유지하되, [commit] 안내("구매됐으나 기록 저장
-                    // 실패 — 내역 확인") + 예약 자동구매 중단(setAutoEnabled=false) + PENDING 유지(원장 미반영 백업).
-                    if (!ledgerOk) {
-                        store.setAutoEnabled(false)
-                        throw Exception("예산 기록 저장에 실패했습니다.")   // step=commit → [commit] 래핑 → 비재시도, PENDING 유지
-                    }
-                    // 부분 성공이라도 미확정(Unknown) 게임이 있으면 PENDING 유지 — 재진입 이중결제 창을 막는다(즉시구매와 대칭).
-                    // partialFailure가 없거나(완전 성공) cause가 Rejected(무결제)일 때만 PENDING 해제 안전.
-                    val resolvable = r.partialFailure == null || classifyPurchaseFailure(r.partialFailure!!.cause) is PurchaseFailure.Rejected
-                    if (resolvable) store.clearPendingPurchase()   // commit+원장 반영 완료 & 미확정 게임 없음 → PENDING 해제
+                    store.setAutoEnabled(false)
+                    throw Exception("회차 기록 저장에 실패했습니다.")
                 }
                 r to config
             }
 
-            step = "notify"
+            step = notifyFailureStep(result)
             if (config.setMode) {
                 withContext(NonCancellable) {
-                    notifySets(setResultView(result))
+                    notifySets(setResultView(result), result.partialFailure)
                     runCatching { store.clearSetProgress() }
                 }
-            } else if (result.tickets.isEmpty()) {
+            } else if (result.tickets.isEmpty() && result.partialFailure == null) {
                 // 지정번호 점유 + '구매 포기' 정책 → 산 게임 없음. 오류가 아니라 정책상 정상 결과이므로 안내만.
                 notifyAndRecord(
                     "ℹ️ AutoLotto720 이번 회차 미구매",
@@ -343,12 +298,11 @@ class AutoPurchaseWorker internal constructor(
                     tab = Notifications.TAB_HISTORY,
                 )
             } else {
-                val ticketLines = result.tickets.joinToString("\n") { "${it.jo}조 ${it.number}" }
-                val partialLine = purchaseWarning(config.gameCount - result.tickets.size, result.partialFailure)
+                val bought = result.tickets.isNotEmpty()
                 notifyAndRecord(
-                    texts().getString(R.string.notifyAutoPurchaseDoneTitle),
-                    "제 ${result.round}회 · ${result.tickets.size}게임\n$ticketLines$partialLine",
-                    1,
+                    texts().getString(if (bought) R.string.notifyAutoPurchaseDoneTitle else R.string.notifyCheckNeededTitle),
+                    gamesBody(result, config.gameCount) + diagnosisLine(result.partialFailure),
+                    if (bought) 1 else 2,
                     tab = Notifications.TAB_HISTORY,
                 )
             }
@@ -356,7 +310,10 @@ class AutoPurchaseWorker internal constructor(
             // 구매 후 잔액 체크 (락 밖, 실패 무시 — 원본 catch (_) {}). 취소는 삼키지 않는다(R3).
             // 조회 실패(null)면 알림 없음 — 0으로 위장하면 허위 "잔액 부족"이 나가고 그날 진짜 알림이 막힌다.
             runCatching {
-                auth.getBalance()?.let { BalanceAlert.checkAndNotify(ctx, it) }
+                auth.getBalance()?.let {
+                    appendBalanceToRecord(result.partialFailure, it)
+                    BalanceAlert.checkAndNotify(ctx, it)
+                }
             }.onFailure { if (it is CancellationException) throw it }
         } catch (e: Exception) {
             if (e is CancellationException) throw e   // 취소는 [step] 래핑/오분류하지 않고 그대로 전파(R3).
@@ -365,17 +322,20 @@ class AutoPurchaseWorker internal constructor(
     }
 
     companion object {
-        internal fun purchaseWarning(unconfirmedGames: Int, failure: PartialFailure?): String {
-            if (unconfirmedGames == 0) return ""
-            val reason = (failure?.cause as? DhlotteryException)?.message?.let { "\n사유: $it" }.orEmpty()
-            if (failure == null || classifyPurchaseFailure(failure.cause) is PurchaseFailure.Rejected) {
-                return "\n⚠️ 나머지 ${unconfirmedGames}게임은 구매되지 않았습니다. 내역을 확인해주세요.$reason"
-            }
-            val skipped = unconfirmedGames - failure.failedGames
+        /** 매수별 결과 본문: 산 게임, 결과를 모르는 게임, 사지 않은 게임, 시도하지 않은 게임을 나눠 적는다. */
+        internal fun gamesBody(result: PurchaseResult720, requestedGames: Int): String =
+            (listOf("제 ${result.round}회 · ${result.tickets.size}게임") + result.tickets.map { "${it.jo}조 ${it.number}" }).joinToString("\n") +
+                purchaseWarning(requestedGames - result.tickets.size, result.partialFailure)
+
+        internal fun purchaseWarning(missingGames: Int, failure: PartialFailure?): String {
+            if (missingGames == 0) return ""
+            if (failure == null) return "\n⚠️ 나머지 ${missingGames}게임은 구매되지 않았습니다. 내역을 확인해주세요."
+            val notBought = missingGames - failure.unknownGames - failure.notTriedGames
             return buildString {
-                if (skipped > 0) append("\n⚠️ ${skipped}게임은 구매되지 않았습니다.")
-                append("\n⚠️ 나머지 ${failure.failedGames}게임은 결과를 확인하지 못했습니다. 내역을 확인해주세요.")
-                append(reason)
+                if (failure.unknownGames > 0) append("\n⚠️ ${failure.unknownGames}게임은 결과를 확인하지 못했습니다. 내역을 확인해주세요.")
+                if (notBought > 0) append("\n⚠️ ${notBought}게임은 구매되지 않았습니다.")
+                if (failure.notTriedGames > 0) append("\n⚠️ ${failure.notTriedGames}게임은 구매를 시도하지 않았습니다.")
+                (failure.cause as? DhlotteryException)?.message?.let { append("\n사유: $it") }
             }
         }
 
@@ -392,8 +352,12 @@ class AutoPurchaseWorker internal constructor(
         /** 세트 결과 알림 ID. 기존 자동구매 성공(1)·결과 확인(2) ID를 그대로 쓴다. */
         internal fun setNotificationId(title: SetResultTitle): Int = if (title == SetResultTitle.CHECK_NEEDED) 2 else 1
 
-        /** 세트 1 예외의 실패 단계 — PENDING 선기록 실패만 무결제라 재시도 단계다. */
-        internal fun setFailureStep(e: Exception): String = if (e is PendingWriteFailedException) "pending_write" else "purchase"
+        /** 구매 예외의 실패 단계 — PENDING 선기록 실패만 무결제라 재시도 단계다. */
+        internal fun purchaseFailureStep(e: Exception): String = if (e is PendingWriteFailedException) "pending_write" else "purchase"
+
+        /** 결과 안내의 실패 단계 — [notify]는 "구매는 완료되었으나"로 안내하므로 산 게임이 확인됐거나 불명이 없을 때만 쓴다. */
+        internal fun notifyFailureStep(result: PurchaseResult720): String =
+            if (result.tickets.isEmpty() && result.partialFailure != null) "purchase" else "notify"
 
         /** 결제 전 재진입 판단: 판매 마감 → 회차 가드(계정 스코프 회차 [scopedRound]) → PENDING 가드. */
         internal fun reEntry(now: ZonedDateTime, scopedRound: () -> Int, pendingRaw: () -> String?): AutoReEntry {

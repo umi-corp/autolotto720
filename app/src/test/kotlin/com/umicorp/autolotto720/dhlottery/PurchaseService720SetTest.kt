@@ -103,7 +103,7 @@ class PurchaseService720SetTest {
         server.dispatcher = setDispatcher(rows = 3, code = "100")   // 부분 판정은 코드가 아니라 행 수(3<5)
         val result = service().purchase(setConfig(), theRound())
         assertEquals(3, result.tickets.size)
-        assertEquals(2, result.partialFailure?.failedGames)
+        assertEquals(2, result.partialFailure?.unknownGames)
         assertTrue(com.umicorp.autolotto720.isUnknownResultMessage(result.partialFailure?.cause?.message))
     }
 

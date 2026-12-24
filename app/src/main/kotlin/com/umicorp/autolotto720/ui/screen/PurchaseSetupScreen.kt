@@ -115,19 +115,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.umicorp.autolotto720.PurchaseFailure
 import com.umicorp.autolotto720.R
 import com.umicorp.autolotto720.SetResultLine
 import com.umicorp.autolotto720.SetResultTitle
 import com.umicorp.autolotto720.TICKETS_PER_SET
 import com.umicorp.autolotto720.attemptAmount
-import com.umicorp.autolotto720.classifyPurchaseFailure
 import com.umicorp.autolotto720.data.FallbackPolicy
 import com.umicorp.autolotto720.data.BudgetOverrun
 import com.umicorp.autolotto720.data.limitWarning
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.Slot720
 import com.umicorp.autolotto720.dhlottery.Feature720
+import com.umicorp.autolotto720.dhlottery.PartialFailure
 import com.umicorp.autolotto720.setGroupsText
 import com.umicorp.autolotto720.setResultLineText
 import com.umicorp.autolotto720.setResultView
@@ -1490,15 +1489,10 @@ internal fun InstantPurchaseDialogs(
                             )
                         }
                     }
-                    // 다게임 구매가 도중에 끊긴 부분 성공 — 미결제 게임 수를 경고(실패의 재시도 안전성으로 문구 분기).
                     state.result.partialFailure?.let { pf ->
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            stringResource(
-                                if (classifyPurchaseFailure(pf.cause) is PurchaseFailure.Unknown) R.string.instantPartialUnknown
-                                else R.string.instantPartialRejected,
-                                pf.failedGames,
-                            ),
+                            partialFailureText(pf),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -1553,13 +1547,21 @@ internal fun InstantPurchaseDialogs(
         is InstantState.Error -> InstantNoticeDialog(
             // 결과 불명은 앱 실패가 아니라 서버 응답 미확인 — 제목도 "구매 실패"가 아닌 "확인 필요"로 구분(동행복권측 이슈 인지).
             title = stringResource(if (state.unknown) R.string.instantUnknownTitle else R.string.instantErrorTitle),
-            text = if (state.unknown) stringResource(R.string.instantUnknownResult)
+            text = if (state.unknown) listOfNotNull(stringResource(R.string.instantUnknownResult), state.failure?.let { partialFailureText(it) }).joinToString("\n\n")
             else state.message ?: stringResource(R.string.instantErrorFallback),
             onDismiss = onDismiss,
         )
         InstantState.Idle, InstantState.NeedsSetup -> Unit
     }
 }
+
+/** 결과를 모르는 게임, 구매되지 않은 게임, 시도하지 않은 게임을 한 줄씩. */
+@Composable
+private fun partialFailureText(failure: PartialFailure): String = listOf(
+    R.string.instantPartialUnknown to failure.unknownGames,
+    R.string.instantPartialRejected to failure.rejectedGames,
+    R.string.instantPartialNotTried to failure.notTriedGames,
+).filter { (_, games) -> games > 0 }.map { (text, games) -> stringResource(text, games) }.joinToString("\n")
 
 /** 세트 모드 결과 창. 내역으로 확증한 결과는 기존 "구매 확인됨" 제목과 안내를 쓴다. */
 @Composable
