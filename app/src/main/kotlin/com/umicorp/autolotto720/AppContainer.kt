@@ -31,6 +31,8 @@ import com.umicorp.autolotto720.dhlottery.DhlotterySession
 import com.umicorp.autolotto720.dhlottery.Feature720
 import com.umicorp.autolotto720.dhlottery.HistoryService720
 import com.umicorp.autolotto720.dhlottery.LedgerService720
+import com.umicorp.autolotto720.dhlottery.PartialFailure
+import com.umicorp.autolotto720.dhlottery.PaymentUnknownException
 import com.umicorp.autolotto720.dhlottery.PurchaseResult720
 import com.umicorp.autolotto720.dhlottery.PurchaseService720
 import com.umicorp.autolotto720.dhlottery.ResultService720
@@ -457,7 +459,7 @@ class AppContainer internal constructor(
             if (result.tickets.isEmpty()) "구매한 게임 없음 (지정번호 점유 + 구매 포기 정책)"
             else "구매 성공: " + result.tickets.joinToString(", ") { "${it.jo}조 ${it.number}" } +
                 " (${result.round}회, ₩${result.amount})" +
-                (result.partialFailure?.let { " · 미결제 ${it.failedGames}게임: ${it.cause.message}" } ?: "")
+                (result.partialFailure?.let { " · 미확인 ${it.unknownGames}게임, 미구매 ${it.rejectedGames + it.notTriedGames}게임: ${it.cause.message}" } ?: "")
         } catch (e: Exception) {
             "구매 실패: ${e.message}"
         }
@@ -493,7 +495,7 @@ class AppContainer internal constructor(
     // === 즉시 구매 (번호 탭 CTA — 645 docs/DESIGN-instant-purchase.md의 720 포트) ===
 
     /** 구매 요청 후 결과를 확인 못 한 실패(네트워크·타임아웃) — 재시도 유도 금지 신호. */
-    class PurchaseResultUnknownException(cause: Throwable) : Exception(cause)
+    class PurchaseResultUnknownException(cause: Throwable, val failure: PartialFailure? = null) : Exception(cause)
 
     /** 확정 다이얼로그가 표시한 회차와 실제 회차가 달라 구매 없이 중단한 경우. */
     class RoundChangedException : Exception()
@@ -558,7 +560,7 @@ class AppContainer internal constructor(
                 // 스탬프되고, 원 계정 복귀 시 accountScopedRound가 가드를 무효로 봐 같은 회차를 재구매한다.
                 val settled = if (canSettlePendingAs(parsePendingOwner(pendingRaw), id)) {
                     purchaseAuth.login(id, pw)                      // 내역 조회에 로그인 세션 필요
-                    settlePending(pending, parsePendingLedgerOk(pendingRaw), id, recentTickets(purchaseSession))
+                    settlePending(pending, pendingRaw, id, recentTickets(purchaseSession))
                 } else {
                     null
                 }
@@ -586,104 +588,29 @@ class AppContainer internal constructor(
 
             val svc = PurchaseService720(purchaseAuth, purchaseSession)
             val sets = instantSetCount(extra, extraSet, config)
-            if (sets != null) {
-                val r = instantBuySets(
+            val r = if (sets != null) {
+                instantBuySets(
                     sets, round, today, id, store, ledger, Clock.system(Round720.KST),
                     purchase = { setConfig, setRound -> svc.purchase(setConfig, setRound) },
                     balance = { purchaseAuth.getBalance() },
                     history = { recentTickets(purchaseSession) },
                     onSetStart = onSetStart,
                 )
-                withContext(NonCancellable) {
-                    _lastPurchasedRound.value = round
-                    if (r.recordFailed) {
-                        runCatching { setAutoEnabled(false) }
-                        throw PurchaseRecordFailedException(r)
-                    }
-                }
-                return@withLock r
+            } else {
+                // 추가 구매: 완전자동 N게임 — 저장 수동번호 미사용(중복 구매 방지).
+                val saved = if (extra) null else requireNotNull(config) { "구매할 게임 설정이 없습니다." }
+                instantBuyGames(
+                    saved?.gameCount ?: autoGames, round, today, id, store, ledger,
+                    purchase = { if (saved == null) svc.purchase(games = autoGames, round = round) else svc.purchase(saved, round) },
+                    history = { recentTickets(purchaseSession) },
+                )
             }
-            val cfg = if (extra) null else requireNotNull(config) { "구매할 게임 설정이 없습니다." }
-
-            // connPro 진입 전 선기록(round·epochDay·amount) — 결과 불명·프로세스 사망 시 이 회차 재결제 차단.
-            // commit 실패면 결제에 들어가지 않는다(fail-closed). 원장은 확정 후에만 기록되고, 그 전엔 이 PENDING이 예산에 반영된다.
-            if (!store.setPendingPurchase(pendingJson(round, today, attempt, owner = id))) {
-                throw DhlotteryException("결제 준비에 실패했습니다. 다시 시도해주세요.")
-            }
-
-            val r = try {
-                // 추가 구매: 완전자동 N게임 — 저장 수동번호 미사용(중복 구매 방지). round 주입(TOCTOU 제거).
-                if (extra) svc.purchase(games = autoGames, round = round) else svc.purchase(cfg!!, round = round)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e             // 취소는 재래핑 금지(구조적 동시성, F1)
-                // 720 서비스는 결과 불명도 DhlotteryException으로 던진다 — 오분류는 중복 결제 위험(F14로 분리).
-                when (val f = classifyPurchaseFailure(e)) {
-                    is PurchaseFailure.Rejected -> {
-                        runCatching { store.clearPendingPurchase() }   // 무결제 확정 — PENDING 해제, 예산 미반영
-                        throw f.cause                                  // 서버 확정 거절 — 메시지 그대로(재시도 안전)
-                    }
-                    is PurchaseFailure.Unknown -> {
-                        // 결과 불명 → 회차 가드 커밋 + 시도 전액 원장 기록. PENDING은 **확증 못 하면 유지**(worker Unknown과 대칭).
-                        // extra 구매가 회차 가드를 우회하므로 PENDING을 함부로 지우면 결과 불명 회차에 extra로 재진입해 이중결제 가능.
-                        // 대신 사용자에게 "확인 필요"를 떠넘기기 전에 서버 내역으로 실제 접수 여부를 즉시 대조한다 —
-                        // 확증되면 결과 불명이 아니라 성공이므로 정상 성공 결과로 돌려준다. 조회·커밋 전체가 취소 불가(F1·F3).
-                        // 커밋을 먼저 끝낸다 — 조회(네트워크)를 앞에 두면 그 왕복 동안 프로세스가 죽었을 때
-                        // "가드·원장 없이 PENDING만 남은" 상태가 되어 오확정 창이 RTT만큼 넓어진다(확증 판정은
-                        // 조회 이전 원장 스냅샷 `ledger`를 쓰므로 순서를 바꿔도 결과는 같다).
-                        val committed = withContext(NonCancellable) {
-                            val ok = runCatching { store.setLastPurchase(round, id) }.getOrDefault(false)
-                            val ledgerOk = runCatching { store.recordSpend(round, today, attempt) }.getOrDefault(false)   // 전액
-                            // 원장 반영 여부를 PENDING에 남긴다 — 이후 해소 시 기대 금액을 정확히 계산하기 위함
-                            // (마커 쓰기가 실패하면 미기록으로 보수 평가되므로 안전 측으로 닫힌다).
-                            if (ledgerOk) runCatching { store.setPendingPurchase(pendingJson(round, today, attempt, ledgerOk = true, owner = id)) }
-                            ok to ledgerOk
-                        }
-                        // 조회는 취소 가능 구간 — 락은 잡고 있지만 CE로 끊을 수 있어야 한다(F7: NonCancellable 안에
-                        // 네트워크를 넣으면 응답 지연이 곧 전역 구매 정지).
-                        val seen = recentTickets(purchaseSession)
-                        // 기대 금액 = 조회 이전 원장 스냅샷의 이 회차 지출 + 이번 시도(방금 기록했으므로 스냅샷엔 없다).
-                        if (isRoundCoveredByHistory(round, BudgetGuard.spentInRound(ledger, round) + attempt, seen)) {
-                            val settled = withContext(NonCancellable) {
-                                _lastPurchasedRound.value = round
-                                // 이 회차 티켓 전체를 싣는다 — 원장 응답의 구매일(eltOrdrDt)이 날짜 단위라 같은 회차의
-                                // 이전 구매와 이번 시도를 구분할 수 없다. confirmedByHistory로 그 사실을 화면에 알려
-                                // "1게임 샀는데 5게임 완료?"로 읽히지 않게 한다(실기기 검증에서 드러난 혼동).
-                                val r = PurchaseResult720(round, seen.filter { it.round == round }, attempt, confirmedByHistory = true)
-                                // 커밋이 하나라도 실패했거나 해제가 영속되지 않으면 PENDING은 마지막 남은 가드 —
-                                // 지우지 않고 성공(경고) 경로로 넘긴다.
-                                if (!committed.first || !committed.second ||
-                                    !runCatching { store.clearPendingPurchase() }.getOrDefault(false)
-                                ) {
-                                    runCatching { setAutoEnabled(false) }
-                                    throw PurchaseRecordFailedException(r)
-                                }
-                                r
-                            }
-                            // 확증됐으면 여기서 반환 — 아래 성공 보상 블록은 이미 이 안에서 끝냈다(원장 이중 기록 금지).
-                            return@withLock settled
-                        }
-                        throw PurchaseResultUnknownException(f.cause)   // 확증 실패 — 재시도 유도 금지
-                    }
-                }
-            }
-            // 성공 확정 — 결제는 됨. 필수 보상(가드·원장 커밋·실패 시 예약중단)은 취소 불가 구간에서 — CE가 끊지 못하게 한다(G3, F3).
             withContext(NonCancellable) {
-                _lastPurchasedRound.value = r.round                      // 인메모리 가드(이 세션 CTA 보호)
-                val committed = runCatching { store.setLastPurchase(round, id) }.getOrDefault(false)   // round 주입값과 동일
-                // money-path 방호: recordSpend(EncryptedSharedPreferences commit) 예외가 PurchaseRecordFailedException 경로를
-                // 이탈해 ViewModel 일반 catch → "구매 실패" 오보(결제 완료 후)로 새지 않게 runCatching(setLastPurchase와 일관).
-                val ledgerOk = runCatching { store.recordSpend(round, today, if (r.partialFailure != null) attempt else r.amount) }.getOrDefault(false)  // 부분은 시도 전액
-                // 부분 성공이라도 미확정(Unknown) 게임이 있으면 PENDING 유지 — extra 재진입 이중결제 창을 막는다.
-                // partialFailure가 없거나(완전 성공) cause가 Rejected(서버 확정 거절, 무결제)일 때만 PENDING 해제 안전.
-                val resolvable = r.partialFailure == null || classifyPurchaseFailure(r.partialFailure!!.cause) is PurchaseFailure.Rejected
-                if (committed && ledgerOk && resolvable) {
-                    runCatching { store.clearPendingPurchase() }   // 가드+원장 반영 완료 & 미확정 게임 없음 → PENDING 해제 안전
-                } else if (!committed || !ledgerOk) {
-                    // 디스크 가드/원장 미반영 → 워커 재구매 가능. 예약 자동구매 중단 + PENDING을 백업으로 유지.
+                _lastPurchasedRound.value = round
+                if (r.recordFailed) {
                     runCatching { setAutoEnabled(false) }
-                    throw PurchaseRecordFailedException(r)               // 결제 성공은 유지(재결제 문구 금지)
+                    throw PurchaseRecordFailedException(r)
                 }
-                // committed && ledgerOk 이지만 !resolvable(부분 Unknown) → PENDING 유지, 예외는 안 던짐(부분 성공은 성공 결과).
             }
             r
         } ?: return null
@@ -715,19 +642,18 @@ class AppContainer internal constructor(
      */
     private suspend fun settlePending(
         pending: SpendEntry,
-        pendingInLedger: Boolean,
+        pendingRaw: String?,
         userId: String,
         tickets: List<Ticket720>,
     ): List<Ticket720>? =
         // 커밋~해제는 취소 불가 — 중간에 끊겨 "가드 미기록 + PENDING 해제"가 되면 이중결제 창이 열린다(F3와 동일 정책).
         withContext(NonCancellable) {
             val roundSpend = BudgetGuard.spentInRound(BudgetGuard.parseLedger(store.getSpendLedger()), pending.round)
-            val expected = expectedRoundAmount(roundSpend, pending.amount, pendingInLedger)
-            if (!isRoundCoveredByHistory(pending.round, expected, tickets)) return@withContext null
+            if (!isPendingCoveredByHistory(pendingRaw, roundSpend, tickets)) return@withContext null
             // 아래 셋은 instantPurchase 성공 경로의 `committed && ledgerOk` 불변식과 같은 계약 — 하나라도 실패하면 해제 금지.
             if (!runCatching { store.setLastPurchase(pending.round, userId) }.getOrDefault(false)) return@withContext null
             // 시도가 아직 원장에 없을 때만 보충 — 이미 반영됐으면 중복 계상 금지.
-            val ledgerOk = pendingInLedger || run {
+            val ledgerOk = parsePendingLedgerOk(pendingRaw) || run {
                 val ok = runCatching { store.recordSpend(pending.round, pending.epochDay, pending.amount) }.getOrDefault(false)
                 // 보충 성공을 PENDING에 즉시 새긴다 — 이 갱신 없이 아래 해제가 실패하면 원장엔 반영됐는데 마커는
                 // false로 남아, 다음 판정이 같은 금액을 한 번 더 더해(기대 금액 과대) 그 회차가 영구 미확증이 된다.
@@ -762,7 +688,7 @@ class AppContainer internal constructor(
             val userId = store.getCredentials().userId
             // 티켓을 조회한 계정 == 지금 계정 == PENDING을 만든 계정, 셋이 모두 같을 때만 해소한다.
             if (p != null && userId != null && ticketsOwner == userId && canSettlePendingAs(parsePendingOwner(raw), userId)) {
-                settlePending(p, parsePendingLedgerOk(raw), userId, tickets)
+                settlePending(p, raw, userId, tickets)
             }
         }
     }
@@ -1025,10 +951,11 @@ sealed interface PurchaseFailure {
 /**
  * 구매 실패를 재시도 안전(Rejected)/금지(Unknown)로 가르는 순수 함수(F14).
  * 720 `PurchaseService720`는 645와 달리 결과 불명도 `DhlotteryException`으로 던지므로,
- * DhlotteryException이면서 "결과 불명" 표식이 **없을 때만** 확정 거절(Rejected)로 본다.
+ * [PaymentUnknownException]이 아닌 DhlotteryException이면서 "결과 불명" 표식이 **없을 때만** 확정 거절(Rejected)로 본다.
  * 그 외(표식 있는 DhlotteryException, 비-DhlotteryException 전부)는 비멱등 connPro 뒤일 수 있어 Unknown.
  */
 fun classifyPurchaseFailure(e: Throwable): PurchaseFailure = when {
+    e is PaymentUnknownException -> PurchaseFailure.Unknown(e)
     e is DhlotteryException && !isUnknownResultMessage(e.message) -> PurchaseFailure.Rejected(e)
     else -> PurchaseFailure.Unknown(e)
 }
@@ -1082,11 +1009,30 @@ fun isLegacyAutoMigrationArtifact(config: NumberConfig720): Boolean =
  * connPro 선기록 JSON {round, epochDay, amount, ledgerOk, owner} — 앞 셋은 check(pending=…)와 동일 필드.
  * [ledgerOk]=이 시도 금액이 **원장에 이미 기록됐는가**. 결과 불명 확증 시 기대 금액을 정확히 계산하는 데 쓴다
  * ([expectedRoundAmount] 참조) — 없거나 false면 미기록으로 보수 평가하므로 레거시 PENDING도 안전하다.
+ * [tickets]=결제를 요청했지만 결과를 모르는 "조:번호". 있으면 해소에 그 티켓이 필요하다([isPendingCoveredByHistory]).
  * [owner]=이 PENDING을 만든 계정. 해소 판정은 이 계정의 내역으로만 해야 한다([canSettlePendingAs] 참조).
  */
-fun pendingJson(round: Int, epochDay: Long, amount: Int, ledgerOk: Boolean = false, owner: String? = null): String =
+fun pendingJson(
+    round: Int, epochDay: Long, amount: Int, ledgerOk: Boolean = false, owner: String? = null, tickets: List<String> = emptyList(),
+): String =
     org.json.JSONObject().put("round", round).put("epochDay", epochDay).put("amount", amount)
-        .put("ledgerOk", ledgerOk).apply { if (owner != null) put("owner", owner) }.toString()
+        .put("ledgerOk", ledgerOk).apply {
+            if (owner != null) put("owner", owner)
+            if (tickets.isNotEmpty()) put("tickets", org.json.JSONArray(tickets))
+        }.toString()
+
+/** 미결 구매 [raw]를 이 회차 내역 [history]가 전부 설명하는가. 금액이 차고, [raw]에 적힌 티켓이 있으면 그 티켓도 내역에 있어야 한다. */
+fun isPendingCoveredByHistory(raw: String?, roundSpend: Int, history: List<Ticket720>): Boolean {
+    val pending = parsePending(raw) ?: return false
+    val listed = org.json.JSONObject(raw.orEmpty()).optJSONArray("tickets")
+    val tickets = List(listed?.length() ?: 0) { listed!!.optString(it) }
+    return isRoundCoveredByHistory(pending.round, expectedRoundAmount(roundSpend, pending.amount, parsePendingLedgerOk(raw)), history) &&
+        history.hasTickets(pending.round, tickets)
+}
+
+/** [round] 회차 내역에 "조:번호" [tickets]가 모두 있는가. */
+fun List<Ticket720>.hasTickets(round: Int, tickets: List<String>): Boolean =
+    filter { it.round == round }.map { "${it.jo}:${it.number}" }.containsAll(tickets)
 
 /** PENDING JSON의 원장 반영 마커 — 없거나 손상이면 false(미기록으로 보수 평가, fail-closed). */
 fun parsePendingLedgerOk(json: String?): Boolean {

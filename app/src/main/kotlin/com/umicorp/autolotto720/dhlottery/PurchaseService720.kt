@@ -16,6 +16,7 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.time.Clock
 import java.time.LocalDateTime
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * 연금복권720+ 온라인 구매 서비스 (el.dhlottery.co.kr + pension.js AES 서브시스템).
@@ -40,6 +41,8 @@ class PurchaseService720(
     private val clock: Clock = Clock.system(Round720.KST),
 ) {
     private val elHost: String get() = session.elUrl.toHttpUrl().host
+    private var payments = 0
+    private var lastPaymentEndedAt: Long? = null
 
     /**
      * 번호 탭 설정([NumberConfig720]) 기반 구매 — 슬롯별 조/번호를 그대로 산다.
@@ -72,8 +75,20 @@ class PurchaseService720(
     private suspend fun <T> paying(block: (caller: Job) -> T): T {
         val caller = currentCoroutineContext().job
         caller.ensureActive()
-        return withContext(NonCancellable) { withContext(Dispatchers.IO) { block(caller) } }
+        return withContext(NonCancellable) {
+            withContext(Dispatchers.IO) {
+                try {
+                    block(caller)
+                } catch (e: Exception) {
+                    throw e.asPurchaseFailure()
+                }
+            }
+        }
     }
+
+    /** 결제 요청 뒤의 실패는 [pay]가 모두 [PaymentUnknownException]으로 바꾸므로, 남은 일반 예외는 결제 전 실패다. */
+    private fun Exception.asPurchaseFailure(): Exception =
+        if (this is DhlotteryException || this is CancellationException) this else DhlotteryException(BEFORE_PAYMENT_MESSAGE, this)
 
     /** 구매 게임 스펙 — 자동/반자동(조 고정, 번호 자동)과 수동(조+지정번호). */
     sealed interface GameSpec {
@@ -109,14 +124,22 @@ class PurchaseService720(
             var failure: PartialFailure? = null
             for ((i, spec) in specs.withIndex()) {
                 if (!caller.isActive) {
-                    if (tickets.isNotEmpty()) break
-                    caller.ensureActive()
+                    if (tickets.isEmpty()) caller.ensureActive()
+                    failure = PartialFailure(unknownGames = 0, notTriedGames = specs.size - i, cause = CancellationException("purchase cancelled"))
+                    break
                 }
                 val ticket = try {
                     purchaseOneGame(round, spec, userId, fallback)
                 } catch (e: Exception) {
-                    if (tickets.isEmpty()) throw e
-                    failure = PartialFailure(failedGames = specs.size - i, cause = e)
+                    val notTried = specs.size - i - 1
+                    val unknown = e as? PaymentUnknownException
+                    if (tickets.isEmpty()) throw unknown?.withNotTried(notTried) ?: e
+                    failure = PartialFailure(
+                        unknownGames = unknown?.games ?: 0,
+                        rejectedGames = if (unknown == null) 1 else 0,
+                        notTriedGames = notTried,
+                        cause = e.asPurchaseFailure(),
+                    )
                     break
                 }
                 if (ticket != null) tickets += ticket
@@ -168,7 +191,7 @@ class PurchaseService720(
         require(orderNo.isNotBlank() && orderDate.isNotBlank()) { "세트 주문번호 누락" }
 
         val buyNo = (1..5).joinToString(",") { "$it$number" }
-        val r3 = encStep(ApiConstants.CONN_PRO_720, buildPlain(
+        return pay((1..5).map { "$it:$number" }, userId, buildPlain(
             "ROUND" to round.toString(), "FLAG" to "", "BUY_KIND" to "01",
             "BUY_NO" to buyNo, "BUY_CNT" to "5", "BUY_SET_TYPE" to "SA,SA,SA,SA,SA",
             "BUY_TYPE" to "A,A,A,A,A,", "ACCS_TYPE" to "01",
@@ -180,16 +203,13 @@ class PurchaseService720(
             "num1" to number[0].toString(), "num2" to number[1].toString(), "num3" to number[2].toString(),
             "num4" to number[3].toString(), "num5" to number[4].toString(), "num6" to number[5].toString(),
             "DSEC" to "0", "CLOSE_DATE" to "", "verifyYN" to "N", "curdeposit" to "0", "curpay" to "5000",
-        ))
-        val code = r3.optString("resultCode")
-        // connPro 응답의 모든 비-SUCCESS 코드는 결과 불명(재시도 금지). 명시 무결제 거절 화이트리스트는
-        // 실측(Task 8) 전까지 두지 않는다 — 근거 없는 "재시도 안전" 분류가 곧 이중결제 창이므로 최대 보수.
-        if (code !in SUCCESS_CODES) throw DhlotteryException(rejectionMessage(code, r3))
-        val tickets = parseSetTickets(r3, round, number)   // 형식 이상/0행이면 여기서 "결과 불명" throw
-        val failure = if (tickets.size < 5)
-            PartialFailure(failedGames = 5 - tickets.size, cause = DhlotteryException("세트 부분완료 — 결과 불명분은 내역으로 대조하세요"))
-        else null
-        return PurchaseResult720(round, tickets, tickets.size * UNIT_PRICE, failure)
+        )) { r3 ->
+            val tickets = parseSetTickets(r3, round, number)   // 형식 이상/0행이면 여기서 "결과 불명" throw
+            val failure = if (tickets.size < 5)
+                PartialFailure(unknownGames = 5 - tickets.size, cause = DhlotteryException("세트 부분완료 — 결과 불명분은 내역으로 대조하세요"))
+            else null
+            PurchaseResult720(round, tickets, tickets.size * UNIT_PRICE, failure)
+        }
     }
 
     /**
@@ -229,10 +249,11 @@ class PurchaseService720(
         return inner?.optJSONObject("data")?.optString("prchsLtNoInfoLstCn").orEmpty()
     }
 
-    /** 모든 비-SUCCESS 코드에 "결과 불명" 마커를 심는다(서버 msg 유무와 무관) → classifyPurchaseFailure=Unknown. */
+    /** 모든 비-SUCCESS 코드에 "결과 불명" 마커를 심는다. 복권·주문번호가 섞일 수 있는 긴 숫자가 든 서버 msg는 싣지 않는다. */
     private fun rejectionMessage(code: String, r3: JSONObject): String {
         val msg = r3.optString("resultMsg").ifBlank { r3.optString("resultMessage") }
-        return "구매 실패(code=$code): 결과 불명 — ${msg.ifBlank { "내역으로 대조하세요" }}"
+        val shown = msg.takeUnless { it.isBlank() || LONG_NUMBER in it } ?: "내역으로 대조하세요"
+        return "구매 실패(code=$code): 결과 불명 — $shown"
     }
 
     /** el 게임 클라이언트 진입 → el JSESSIONID(암호화 passphrase) 발급 + game.jsp의 USER_ID 반환.
@@ -332,7 +353,7 @@ class PurchaseService720(
         val orderDate = r2.optString("orderDate")
         require(orderNo.isNotBlank() && orderDate.isNotBlank()) { "주문번호 누락" }
 
-        val r3 = encStep(ApiConstants.CONN_PRO_720, buildPlain(
+        return pay(listOf("$jo:$number"), userId, buildPlain(
             "ROUND" to round.toString(), "FLAG" to "", "BUY_KIND" to "01",
             "BUY_NO" to "$jo$number", "BUY_CNT" to "1", "BUY_SET_TYPE" to "S", "BUY_TYPE" to buyType, "ACCS_TYPE" to "01",
             "orderNo" to orderNo, "orderDate" to orderDate, "TRANSACTION_ID" to "", "WIN_DATE" to "",
@@ -343,43 +364,81 @@ class PurchaseService720(
             "num1" to number[0].toString(), "num2" to number[1].toString(), "num3" to number[2].toString(),
             "num4" to number[3].toString(), "num5" to number[4].toString(), "num6" to number[5].toString(),
             "DSEC" to "0", "CLOSE_DATE" to "", "verifyYN" to verifyYn, "curdeposit" to "0", "curpay" to "1000",
-        ))
-        val code = r3.optString("resultCode")
-        if (code !in SUCCESS_CODES) throw DhlotteryException(rejectionMessage(code, r3))
-        // 성공 응답(실측): data.prchsLtNoInfoLstCn = "번호|주문번호|일련번호|회차|조". 형식 이상 시 요청값 폴백.
-        val info = r3.optJSONObject("data")?.optString("prchsLtNoInfoLstCn").orEmpty().split("|")
-        val soldNo = info.getOrNull(0)?.takeIf { it.matches(Regex("\\d{6}")) } ?: number
-        val soldJo = info.getOrNull(4)?.toIntOrNull()?.takeIf { it in 1..5 } ?: jo.toInt()
-        return Ticket720(round = round, jo = soldJo, number = soldNo, purchaseDate = LocalDateTime.now(clock))
+        )) { r3 ->
+            // 성공 응답(실측): data.prchsLtNoInfoLstCn = "번호|주문번호|일련번호|회차|조". 형식 이상 시 요청값 폴백.
+            val info = r3.optJSONObject("data")?.optString("prchsLtNoInfoLstCn").orEmpty().split("|")
+            val soldNo = info.getOrNull(0)?.takeIf { it.matches(Regex("\\d{6}")) } ?: number
+            val soldJo = info.getOrNull(4)?.toIntOrNull()?.takeIf { it in 1..5 } ?: jo.toInt()
+            Ticket720(round = round, jo = soldJo, number = soldNo, purchaseDate = LocalDateTime.now(clock))
+        }
     }
 
     /**
-     * el 암호화 단계 실행: 평문 → q(암호문, 이중 인코딩) POST → 응답 `{q}` 복호화 → JSON.
-     * passphrase는 요청 직전 쿠키의 현재 JSESSIONID(회전 대응). 비-JSON 응답(HTML "error ocurred")·복호화
-     * 실패는 결과불명으로 간주해 [DhlotteryException]을 던진다(connPro에서 이는 곧 재시도 금지 신호).
+     * 실결제 요청 1회. 본문을 보낸 뒤의 실패는 원인과 관계없이 [PaymentUnknownException]이다.
+     * 비-SUCCESS 코드도 마찬가지다: 결제되지 않았다고 확인된 코드가 없다.
+     *
+     * @param tickets 이 요청이 사는 "조:번호".
      */
+    private fun <T> pay(tickets: List<String>, account: String, plain: String, read: (JSONObject) -> T): T {
+        val path = ApiConstants.CONN_PRO_720
+        val jses = requireElSession(path)
+        val body = encryptedBody(plain, jses)
+        val sincePreviousMs = lastPaymentEndedAt?.let { (System.nanoTime() - it) / 1_000_000 }
+        payments++
+        var sent = false
+        var reply = emptyList<String>()
+        try {
+            val text = session.postOnce(session.el(path), body, elHeaders(), onSend = { sent = true }).use { response ->
+                reply = listOf("HTTP ${response.code}")
+                response.body?.string().orEmpty().also { reply = describeReply(response, it, account) }
+            }
+            val json = decode(path, text, jses) ?: throw DhlotteryException(UNREADABLE_PAYMENT_MESSAGE)
+            val code = json.optString("resultCode")
+            if (code !in SUCCESS_CODES) throw DhlotteryException(rejectionMessage(code, json))
+            return read(json)
+        } catch (e: Exception) {
+            if (!sent) throw e
+            val known = e as? DhlotteryException
+            throw PaymentUnknownException(
+                message = known?.message ?: UNREADABLE_PAYMENT_MESSAGE,
+                cause = e,
+                tickets = tickets,
+                diagnosis = PaymentDiagnosis(
+                    reply, e.javaClass.simpleName.takeIf { known == null }, payments, sincePreviousMs, session.cookies.wasRotated("JSESSIONID"),
+                ),
+            )
+        } finally {
+            lastPaymentEndedAt = System.nanoTime()
+        }
+    }
+
+    /** 결제 전 el 암호화 단계 실행: 평문 → q(암호문, 이중 인코딩) POST → 응답 `{q}` 복호화 → JSON. */
     private fun encStep(path: String, plain: String): JSONObject {
-        val jses = elJsessionId() ?: run {
-            dbg("$path: el JSESSIONID 없음 (세션 미확립)")
-            throw DhlotteryException("세션 만료 — 다시 로그인하세요")
-        }
-        val q = Crypto720.wireQ(Crypto720.encrypt(plain, jses))
-        val (status, body) = session.post(
-            session.el(path),
-            "q=$q",
-            mapOf(
-                "User-Agent" to DESKTOP_UA,
-                "X-Requested-With" to "XMLHttpRequest",
-                "Referer" to session.el(ApiConstants.GAME720),
-                "Origin" to session.elUrl,
-            ),
-        ).use { it.code to it.body?.string().orEmpty() }
+        val jses = requireElSession(path)
+        val text = session.post(session.el(path), encryptedBody(plain, jses), elHeaders()).use { it.body?.string().orEmpty() }
+        return decode(path, text, jses) ?: throw DhlotteryException("$BEFORE_PAYMENT_MESSAGE ($path)")
+    }
+
+    /** passphrase는 요청 직전 쿠키의 현재 JSESSIONID(회전 대응). */
+    private fun requireElSession(path: String): String = elJsessionId() ?: run {
+        dbg("$path: el JSESSIONID 없음 (세션 미확립)")
+        throw DhlotteryException("세션 만료 — 다시 로그인하세요")
+    }
+
+    private fun encryptedBody(plain: String, jses: String): String = "q=${Crypto720.wireQ(Crypto720.encrypt(plain, jses))}"
+
+    private fun elHeaders(): Map<String, String> = mapOf(
+        "User-Agent" to DESKTOP_UA,
+        "X-Requested-With" to "XMLHttpRequest",
+        "Referer" to session.el(ApiConstants.GAME720),
+        "Origin" to session.elUrl,
+    )
+
+    /** 응답 본문 → 복호화한 JSON. JSON 객체가 아니면(HTML "error ocurred" 등) null. */
+    private fun decode(path: String, body: String, jses: String): JSONObject? {
         val isJson = body.trimStart().startsWith("{")
-        dbg("$path: http=$status json=$isJson jsesLen=${jses.length} bodyLen=${body.length}")
-        if (!isJson) {
-            dbg("$path: 비-JSON 응답 head=${body.trimStart().take(80).replace("\n", " ")}")
-            throw DhlotteryException("서버 응답 오류 ($path) — 결과 불명, 재시도 금지")
-        }
+        dbg("$path: json=$isJson jsesLen=${jses.length} bodyLen=${body.length}")
+        if (!isJson) return null
         val enc = JSONObject(body).optString("q")
         val json = if (enc.isNotBlank()) Crypto720.decrypt(enc, jses) else body
         val obj = JSONObject(json)
@@ -407,6 +466,9 @@ class PurchaseService720(
 
     private companion object {
         const val UNIT_PRICE = 1000
+        const val UNREADABLE_PAYMENT_MESSAGE = "서버 응답 오류 (${ApiConstants.CONN_PRO_720}) — 결과 불명, 재시도 금지"
+        const val BEFORE_PAYMENT_MESSAGE = "동행복권 서버 응답을 읽지 못해 결제 전에 멈췄고 결제되지 않았습니다."
+        val LONG_NUMBER = Regex("\\d{6}")
         val SUCCESS_CODES = setOf("100")   // 실측 확정된 완료만. 110/120은 Task 8 전까지 결과 불명으로 처리.
         // el 게임 서버는 데스크톱 UA 전제(모바일 UA → 모바일 페이지 리다이렉트). 라이브 캡처에 쓴 UA.
         const val DESKTOP_UA =
@@ -434,8 +496,22 @@ data class PurchaseResult720(
     val recordFailed: Boolean = false,
 )
 
-/** 다게임 구매 중단 — [failedGames]=결제되지 않은 게임 수(실패 게임 + 미시도 잔여), [cause]=첫 실패 원인. */
-data class PartialFailure(val failedGames: Int, val cause: Exception)
+/**
+ * 다게임 구매 중단.
+ *
+ * @param unknownGames 결제 요청을 보냈지만 결과를 모르는 게임 수.
+ * @param rejectedGames 결제 요청 전에 실패해 사지 않은 것이 확실한 게임 수.
+ * @param notTriedGames 앞 게임에서 멈춰 시작하지 않은 게임 수.
+ * @param cause 첫 실패 원인.
+ */
+data class PartialFailure(
+    val unknownGames: Int,
+    val rejectedGames: Int = 0,
+    val notTriedGames: Int = 0,
+    val cause: Exception,
+) {
+    val payment: PaymentUnknownException? get() = cause as? PaymentUnknownException
+}
 
 /** 여러 세트 구매가 세트 [set] 또는 그 앞에서 멈춘 이유. 멈춘 뒤 그 회차의 뒤 세트는 사지 않는다. */
 sealed interface SetStop {

@@ -5,6 +5,7 @@ import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.SecureStore
 import com.umicorp.autolotto720.data.SpendEntry
 import com.umicorp.autolotto720.data.Ticket720
+import com.umicorp.autolotto720.data.UNIT_PRICE
 import com.umicorp.autolotto720.dhlottery.DhlotteryException
 import com.umicorp.autolotto720.dhlottery.PurchaseResult720
 import kotlinx.coroutines.NonCancellable
@@ -62,13 +63,54 @@ suspend fun instantBuySets(
 } catch (e: PendingWriteFailedException) {
     throw DhlotteryException(e.message ?: "")
 } catch (e: SetResultUnknownException) {
-    val seen = history()
-    if (!isRoundCoveredByHistory(round, BudgetGuard.spentInRound(ledgerSnapshot, round) + SET_PRICE, seen)) {
-        throw AppContainer.PurchaseResultUnknownException(e.cause ?: e)
+    val unknown = e.toResult(round, sets)
+    confirmByHistory(unknown.copy(recordFailed = !e.recorded), store, ledgerSnapshot, history())
+}
+
+/**
+ * 지금 바로 구매의 매수별 본문. 호출 조건은 [instantBuySets]와 같다.
+ * 산 게임 없이 결과를 모르는 게임만 남으면 [history]로 즉시 대조한다.
+ *
+ * @throws com.umicorp.autolotto720.dhlottery.DhlotteryException 첫 게임의 결제 전 거절, 또는 결제 준비 실패(무결제, 재시도 가능).
+ * @throws AppContainer.PurchaseResultUnknownException 결과를 모르는 게임을 내역으로 확증하지 못했다.
+ */
+suspend fun instantBuyGames(
+    games: Int,
+    round: Int,
+    epochDay: Long,
+    owner: String,
+    store: SecureStore,
+    ledgerSnapshot: List<SpendEntry>,
+    purchase: suspend () -> PurchaseResult720,
+    history: suspend () -> List<Ticket720>,
+): PurchaseResult720 {
+    val r = try {
+        buyGames(games, round, epochDay, owner, store, purchase)
+    } catch (e: PendingWriteFailedException) {
+        throw DhlotteryException(e.message ?: "")
     }
-    val confirmed = PurchaseResult720(round, seen.filter { it.round == round }, SET_PRICE, confirmedByHistory = true, requestedSets = sets)
-    withContext(NonCancellable) {
-        val settled = e.recorded && runCatching { store.clearPendingPurchase() }.getOrDefault(false)
-        if (settled) confirmed else confirmed.copy(recordFailed = true)
+    return if (r.tickets.isEmpty() && r.partialFailure != null) confirmByHistory(r, store, ledgerSnapshot, history()) else r
+}
+
+/** 산 게임 없이 끝난 [unknown]을 내역 [seen]으로 확증한다. 기대 금액은 실행 전 원장의 이 회차 지출 + 모르는 게임 금액이고, 결제를 요청한 티켓이 내역에 있어야 한다. */
+private suspend fun confirmByHistory(
+    unknown: PurchaseResult720,
+    store: SecureStore,
+    ledgerSnapshot: List<SpendEntry>,
+    seen: List<Ticket720>,
+): PurchaseResult720 {
+    val failure = requireNotNull(unknown.partialFailure)
+    val amount = failure.unknownGames * UNIT_PRICE.toInt()
+    val expected = BudgetGuard.spentInRound(ledgerSnapshot, unknown.round) + amount
+    if (!isRoundCoveredByHistory(unknown.round, expected, seen) || !seen.hasTickets(unknown.round, failure.payment?.tickets.orEmpty())) {
+        throw AppContainer.PurchaseResultUnknownException(failure.cause, failure)
+    }
+    val confirmed = unknown.copy(
+        tickets = seen.filter { it.round == unknown.round }, amount = amount, stop = null, confirmedByHistory = true,
+        partialFailure = failure.copy(unknownGames = 0).takeIf { it.notTriedGames > 0 },
+    )
+    return withContext(NonCancellable) {
+        val settled = !unknown.recordFailed && runCatching { store.clearPendingPurchase() }.getOrDefault(false)
+        confirmed.copy(recordFailed = !settled)
     }
 }

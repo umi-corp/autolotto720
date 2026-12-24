@@ -7,6 +7,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
 import java.util.concurrent.TimeUnit
 
 /**
@@ -69,6 +70,25 @@ class DhlotterySession(
         headers: Map<String, String> = emptyMap(),
         follow: Boolean = false,
     ): Response = execPost(url, body.toRequestBody(FORM_MEDIA), headers, follow)
+
+    /**
+     * 결제용 POST. 연결이 끊기거나 408·503이 와도 OkHttp가 본문을 다시 보내지 않는다. 리다이렉트는 추적하지 않는다.
+     *
+     * @param onSend 본문을 보내기 직전에 불린다. 불리지 않고 실패했으면 요청은 서버에 닿지 않았다.
+     */
+    fun postOnce(url: String, body: String, headers: Map<String, String> = emptyMap(), onSend: () -> Unit): Response {
+        val content = body.toRequestBody(FORM_MEDIA)
+        val oneShot = object : RequestBody() {
+            override fun contentType() = content.contentType()
+            override fun contentLength() = content.contentLength()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) {
+                onSend()
+                content.writeTo(sink)
+            }
+        }
+        return execPost(url, oneShot, headers, follow = false)
+    }
 
     /** 필드 Map을 폼 인코딩해 POST (Dart가 Map data를 쓴 구매용 — 각 값을 URL-encode). */
     fun postForm(

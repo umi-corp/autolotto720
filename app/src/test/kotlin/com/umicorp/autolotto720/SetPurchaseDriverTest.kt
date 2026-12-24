@@ -193,7 +193,7 @@ class SetPurchaseDriverTest {
 
         assertEquals(3, r.tickets.size)
         assertEquals(SetStop.InSetPartial(1), r.stop)
-        assertEquals(2, r.partialFailure?.failedGames)
+        assertEquals(2, r.partialFailure?.unknownGames)
         assertEquals(1, site.autoNo)
         assertEquals(5000, ledgerInRound())
         assertTrue(parsePendingLedgerOk(store.getPendingPurchase()))

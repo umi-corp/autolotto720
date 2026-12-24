@@ -6,6 +6,8 @@ import com.umicorp.autolotto720.data.SecureStore
 import com.umicorp.autolotto720.data.SpendEntry
 import com.umicorp.autolotto720.data.Ticket720
 import com.umicorp.autolotto720.dhlottery.DhlotteryException
+import com.umicorp.autolotto720.dhlottery.PaymentDiagnosis
+import com.umicorp.autolotto720.dhlottery.PaymentUnknownException
 import com.umicorp.autolotto720.dhlottery.PurchaseResult720
 import com.umicorp.autolotto720.dhlottery.Round720
 import com.umicorp.autolotto720.dhlottery.SetStop
@@ -195,5 +197,37 @@ class InstantSetPurchaseTest {
         buy(2, listOf({ paid("574067") }, { paid("012345") }), onSetStart = { set, sets -> started += set to sets })
 
         assertEquals(listOf(1 to 2, 2 to 2), started)
+    }
+
+    /** 매수별 5게임 중 첫 결제가 결과 불명으로 끝난 구매. */
+    private fun buyFiveGames(seen: List<Ticket720>) = runBlocking {
+        val firstUnknown = PaymentUnknownException(
+            "결과 불명", null, tickets = listOf("1:574067"), diagnosis = PaymentDiagnosis(emptyList(), null, 1, null, false), notTriedGames = 4,
+        )
+        instantBuyGames(
+            games = 5, round = round, epochDay = today, owner = owner, store = store,
+            ledgerSnapshot = BudgetGuard.parseLedger(store.getSpendLedger()),
+            purchase = { throw firstUnknown }, history = { seen },
+        )
+    }
+
+    @Test fun `first of five games unknown is confirmed by its one ticket and the other four stay untried`() {
+        val r = buyFiveGames(seen = tickets(1))
+
+        assertTrue(r.confirmedByHistory)
+        assertEquals(1, r.tickets.size)
+        assertEquals(0, r.partialFailure?.unknownGames)
+        assertEquals(4, r.partialFailure?.notTriedGames)
+        assertNull(store.getPendingPurchase())
+        assertEquals(1_000, spentInRound())
+    }
+
+    @Test fun `first of five games unknown without its ticket keeps blocking the round`() {
+        val boughtOnTheWebsite = tickets(1, "012345")
+
+        val e = runCatching { buyFiveGames(seen = boughtOnTheWebsite) }.exceptionOrNull()
+
+        assertEquals(4, (e as AppContainer.PurchaseResultUnknownException).failure?.notTriedGames)
+        assertEquals(SpendEntry(round, today, 1_000), parsePending(store.getPendingPurchase()))
     }
 }

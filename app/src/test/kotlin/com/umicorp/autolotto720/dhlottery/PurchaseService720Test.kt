@@ -1,5 +1,7 @@
 package com.umicorp.autolotto720.dhlottery
 
+import com.umicorp.autolotto720.PurchaseFailure
+import com.umicorp.autolotto720.classifyPurchaseFailure
 import com.umicorp.autolotto720.data.FallbackPolicy
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.Slot720
@@ -13,6 +15,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -62,7 +65,7 @@ class PurchaseService720Test {
         override fun dispatch(req: RecordedRequest): MockResponse = when {
             req.path?.startsWith("/game/TotalGame.jsp") == true -> MockResponse().setBody("ok")
             req.path == "/game/pension720/game.jsp" ->
-                MockResponse().setBody("""<input type="hidden" name="USER_ID" value="tester99"/>""")
+                MockResponse().setBody("""<input type="hidden" name="USER_ID" value="tester"/>""")
                     .addHeader("Set-Cookie", "JSESSIONID=$jses; Path=/")
             req.path == "/makeAutoNo.do" ->
                 enc("""{"resultCode":"100","selClsNo":"$jo","selLotNo":"$number","autoSelSet":"S","round":"325"}""")
@@ -167,7 +170,8 @@ class PurchaseService720Test {
         val result = service().purchase(5, theRound())
         assertEquals(1, result.tickets.size)                     // 성공분 보존
         assertEquals(1000, result.amount)
-        assertEquals(4, result.partialFailure?.failedGames)     // 실패 게임 + 미시도 잔여
+        assertEquals(1, result.partialFailure?.unknownGames)    // connPro의 비-100 코드는 결과 불명
+        assertEquals(3, result.partialFailure?.notTriedGames)
         assertTrue(result.partialFailure?.cause is DhlotteryException)
         assertEquals(2, connProCount)                            // 실패 후 잔여 게임 미진행(추가 결제 없음)
     }
@@ -283,7 +287,7 @@ class PurchaseService720Test {
         assertEquals(1, dispatcher.connProCount)
         assertEquals(1, result?.tickets?.size)
         assertEquals(1000, result?.amount)
-        assertNull(result?.partialFailure)
+        assertEquals(PartialFailure(unknownGames = 0, notTriedGames = 2, cause = result!!.partialFailure!!.cause), result!!.partialFailure)
     }
 
     @Test
@@ -298,5 +302,152 @@ class PurchaseService720Test {
         job.join()
         assertEquals(0, dispatcher.connProCount)
         assertTrue(thrown is CancellationException)
+    }
+
+    private val html = MockResponse().setBody("<html><body>error ocurred!</body></html>").addHeader("Content-Type", "text/html;charset=UTF-8")
+
+    /** 정상 서버에서 [path]의 [nth]번째 응답만 [reply]로 바꾼다. 받은 요청 경로는 [paths]에 쌓인다. */
+    private fun replyOn(path: String, nth: Int, reply: MockResponse) = object : Dispatcher() {
+        val paths = java.util.concurrent.CopyOnWriteArrayList<String>()
+        private val normal = happyDispatcher()
+        override fun dispatch(req: RecordedRequest): MockResponse {
+            paths += req.path!!
+            return if (req.path == path && paths.count { it == path } == nth) reply else normal.dispatch(req)
+        }
+    }
+
+    @Test
+    fun `payment request is never sent twice for one game`() = runBlocking {
+        val broken = mapOf(
+            "dropped connection" to MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST),
+            "408" to MockResponse().setResponseCode(408),
+            "503 retry now" to MockResponse().setResponseCode(503).addHeader("Retry-After", "0"),
+        )
+        val sent = broken.mapValues { (_, reply) ->
+            val fake = replyOn("/connPro.do", 2, reply)
+            server.dispatcher = fake
+            service().purchase(2, theRound())
+            fake.paths.count { it == "/connPro.do" }
+        }
+        assertEquals(mapOf("dropped connection" to 2, "408" to 2, "503 retry now" to 2), sent)
+    }
+
+    @Test
+    fun `order request still recovers from a dropped connection`() = runBlocking {
+        val fake = replyOn("/makeOrderNo.do", 1, MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        server.dispatcher = fake
+        assertEquals(1, service().purchase(1, theRound()).tickets.size)
+        assertEquals(2, fake.paths.count { it == "/makeOrderNo.do" })
+    }
+
+    private fun counts(r: PurchaseResult720) = r.partialFailure!!.let { listOf(r.tickets.size, it.unknownGames, it.rejectedGames, it.notTriedGames) }
+
+    @Test
+    fun `unreadable payment reply leaves one game unknown and the rest not tried`() = runBlocking {
+        val fake = replyOn("/connPro.do", 2, html)
+        server.dispatcher = fake
+        val r = service().purchase(5, theRound())
+        assertEquals(listOf(1, 1, 0, 3), counts(r))
+        assertEquals("서버 응답 오류 (/connPro.do) — 결과 불명, 재시도 금지", r.partialFailure?.cause?.message)
+        assertEquals(2, fake.paths.count { it == "/connPro.do" })
+    }
+
+    @Test
+    fun `every failure after the payment request was sent is unknown`() = runBlocking {
+        val replies = mapOf(
+            "dropped" to MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST),
+            "cut json" to MockResponse().setBody("""{"q":"ab"""),
+            "other key" to MockResponse().setBody(JSONObject().put("q", Crypto720.encrypt("""{"resultCode":"100"}""", "X$jses")).toString()),
+        )
+        replies.forEach { (name, reply) ->
+            server.dispatcher = replyOn("/connPro.do", 2, reply)
+            val r = service().purchase(3, theRound())
+            assertEquals(name, listOf(1, 1, 0, 1), counts(r))
+            assertTrue(name, classifyPurchaseFailure(r.partialFailure!!.cause) is PurchaseFailure.Unknown)
+        }
+    }
+
+    @Test
+    fun `failure before the payment request is a rejected game, never an unknown one`() = runBlocking {
+        val replies = mapOf(
+            "html" to html,
+            "dropped twice" to MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START),
+            "sold out" to enc("""{"resultCode":"302","resultMsg":"판매 마감"}"""),
+            "no order number" to enc("""{"resultCode":"100"}"""),
+        )
+        replies.forEach { (name, reply) ->
+            var orders = 0
+            val normal = happyDispatcher()
+            var payments = 0
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(req: RecordedRequest): MockResponse {
+                    if (req.path == "/connPro.do") payments++
+                    return if (req.path == "/makeOrderNo.do" && ++orders >= 2) reply else normal.dispatch(req)
+                }
+            }
+            val r = service().purchase(5, theRound())
+            assertEquals(name, listOf(1, 0, 1, 3), counts(r))
+            assertTrue(name, classifyPurchaseFailure(r.partialFailure!!.cause) is PurchaseFailure.Rejected)
+            assertEquals(name, 1, payments)
+        }
+    }
+
+    @Test
+    fun `first payment unknown reports one unknown game and four not tried`() = runBlocking {
+        server.dispatcher = replyOn("/connPro.do", 1, html)
+        val e = runCatching { service().purchase(5, theRound()) }.exceptionOrNull() as PaymentUnknownException
+        assertEquals(1, e.games)
+        assertEquals(4, e.notTriedGames)
+    }
+
+    @Test
+    fun `lost connection before the first payment is rejected`() = runBlocking {
+        server.shutdown()
+        val e = runCatching { service().purchase(5, 348) }.exceptionOrNull()!!
+        assertTrue("$e", classifyPurchaseFailure(e) is PurchaseFailure.Rejected)
+    }
+
+    private suspend fun diagnosisOf(reply: MockResponse): String {
+        server.dispatcher = replyOn("/connPro.do", 2, reply)
+        val cause = service().purchase(2, theRound()).partialFailure!!.cause as PaymentUnknownException
+        return cause.diagnosis.toString().replace(Regex("""\+\d+ms"""), "+Nms")
+    }
+
+    @Test
+    fun `diagnosis names the reply without its content`() = runBlocking {
+        val redirect = MockResponse().setResponseCode(302)
+            .addHeader("Location", "/tester/pt720/login.do;jsessionid=SECRET?id=tester")
+            .addHeader("Set-Cookie", "JSESSIONID=ROTATED; Path=/")
+        assertEquals("HTTP 200 · text/html · server-error 40 · pay#2 +Nms", diagnosisOf(html))
+        assertEquals("HTTP 302 · /#/#/login.do · empty 0 · pay#2 +Nms · new-session", diagnosisOf(redirect))
+        assertEquals("HTTP 403 · other 13 · pay#2 +Nms", diagnosisOf(MockResponse().setResponseCode(403).setBody("tester99 1234")))
+        assertEquals("HTTP 200 · json 8 · JSONException · pay#2 +Nms", diagnosisOf(MockResponse().setBody("""{"q":"ab""")))
+        assertTrue(diagnosisOf(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)).endsWith("Exception · pay#2 +Nms"))
+    }
+
+    @Test
+    fun `server text that carries ticket or order numbers never reaches the reason`() = runBlocking {
+        val reply = enc(JSONObject().put("resultCode", "120").put("resultMsg", """{"data":{"prchsLtNoInfoLstCn":"574067|202607170194572|1|325|1"}}""").toString())
+        server.dispatcher = replyOn("/connPro.do", 2, reply)
+        val cause = service().purchase(2, theRound()).partialFailure!!.cause
+        assertEquals("구매 실패(code=120): 결과 불명 — 내역으로 대조하세요", cause.message)
+    }
+
+    @Test
+    fun `unknown payment names the exact ticket it asked for`() = runBlocking {
+        server.dispatcher = replyOn("/connPro.do", 2, html)
+        val payment = service().purchase(2, theRound()).partialFailure!!.payment!!
+        assertEquals(listOf("1:574067"), payment.tickets)
+    }
+
+    @Test
+    fun `payment request counts as sent only when its body goes out`() {
+        var sent = 0
+        server.dispatcher = happyDispatcher()
+        session.postOnce(session.el("/x"), "q=1") { sent++ }.close()
+        assertEquals(1, sent)
+        server.shutdown()
+        assertTrue(runCatching { DhlotterySession(elUrl = session.elUrl).run { postOnce(el("/x"), "q=1") { sent++ } } }.isFailure)
+        assertEquals(1, sent)
     }
 }
