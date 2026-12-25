@@ -115,17 +115,18 @@ class AutoPurchaseWorker internal constructor(
         runCatching { store.setLastAutoRun(AutoRunRecord(System.currentTimeMillis(), title, body)) }
     }
 
-    private fun notifyAndRecord(title: String, body: String, id: Int, tab: String? = null) {
-        recordRun(title, body)
+    /** @param homeOnly 홈의 마지막 결과에만 덧붙일 줄(안드로이드는 높이 한도를 넘는 알림 본문을 자른다). */
+    private fun notifyAndRecord(title: String, body: String, id: Int, tab: String? = null, homeOnly: String? = null) {
+        recordRun(title, listOfNotNull(body, homeOnly).joinToString("\n"))
         Notifications.show(ctx, title, body, id, tab = tab)
     }
 
     /** 저장된 앱 언어의 문구 컨텍스트. */
     private fun texts(): Context = ChargeNotifier.localized(ctx, store.getLanguage())
 
-    /** 문의할 때 보낼 진단 한 줄. 결제 결과를 모르는 실패가 아니면 빈 문자열. */
-    private fun diagnosisLine(failure: PartialFailure?): String =
-        failure?.payment?.let { "\n" + texts().getString(R.string.purchaseDiagnosis, it.diagnosis.toString()) }.orEmpty()
+    /** 문의할 때 보낼 진단 한 줄. 결제 결과를 모르는 실패가 아니면 null. */
+    private fun diagnosisLine(failure: PartialFailure?): String? =
+        failure?.payment?.let { texts().getString(R.string.purchaseDiagnosis, it.diagnosis.toString()) }
 
     /** 알림을 띄운 뒤에 안 잔액은 홈의 마지막 결과에만 덧붙인다. */
     private fun appendBalanceToRecord(failure: PartialFailure?, balance: Int) {
@@ -140,8 +141,8 @@ class AutoPurchaseWorker internal constructor(
             SetResultTitle.PARTIAL -> R.string.notifyPartialTitle
             SetResultTitle.CHECK_NEEDED -> R.string.notifyCheckNeededTitle
         }
-        val body = view.lines.joinToString("\n") { setResultLineText(c, it) } + diagnosisLine(failure)
-        notifyAndRecord(c.getString(title), body, setNotificationId(view.title), tab = Notifications.TAB_HISTORY)
+        val body = view.lines.joinToString("\n") { setResultLineText(c, it) }
+        notifyAndRecord(c.getString(title), body, setNotificationId(view.title), tab = Notifications.TAB_HISTORY, homeOnly = diagnosisLine(failure))
     }
 
     private fun budgetBody(c: Context, round: Int, attempt: Int, overrun: BudgetOverrun): String {
@@ -301,9 +302,10 @@ class AutoPurchaseWorker internal constructor(
                 val bought = result.tickets.isNotEmpty()
                 notifyAndRecord(
                     texts().getString(if (bought) R.string.notifyAutoPurchaseDoneTitle else R.string.notifyCheckNeededTitle),
-                    gamesBody(result, config.gameCount) + diagnosisLine(result.partialFailure),
+                    gamesBody(result, config.gameCount),
                     if (bought) 1 else 2,
                     tab = Notifications.TAB_HISTORY,
+                    homeOnly = diagnosisLine(result.partialFailure),
                 )
             }
 

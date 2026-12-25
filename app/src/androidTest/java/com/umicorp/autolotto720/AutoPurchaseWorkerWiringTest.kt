@@ -5,7 +5,9 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.ListenableWorker
+import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.SecureStore
+import com.umicorp.autolotto720.data.Slot720
 import com.umicorp.autolotto720.dhlottery.Round720
 import com.umicorp.autolotto720.scheduler.AlarmScheduler
 import org.junit.After
@@ -13,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Test
@@ -84,5 +87,33 @@ class AutoPurchaseWorkerWiringTest {
         assertEquals(1, fake.payments)
         assertEquals(5_000, store.spentInRound(round))
         assertEquals("⚠️ AutoLotto720 partial purchase", notifications.awaitSingle().title)
+    }
+
+    @Test fun diagnosisOfAnUnknownPaymentIsOnTheHomeCardAndNotInTheHeightLimitedNotification() {
+        store.setLanguage("ko")
+        fake.unreadableAt = 2
+
+        runAutoPurchase(context, fake, store)
+
+        val result = "제 ${round}회 · 2세트 중 1세트(5매) 구매\n세트 1 · 1~5조 482911\n세트 2 결과를 확인하지 못했습니다. 내역 탭에서 확인해주세요."
+        assertEquals(result, notifications.awaitSingle().text)
+        val home = store.getLastAutoRun()!!.body
+        assertTrue(home, home.startsWith("$result\n문의용 정보: HTTP 503 · text/html · html 13 · pay#2 +"))
+        assertTrue(home, home.endsWith(" · balance-after>=5000"))
+    }
+
+    @Test fun fourBoughtGamesAndAnUnknownFifthKeepTheDiagnosisOutOfTheNotification() {
+        store.setLanguage("ko")
+        store.setNumberConfig(NumberConfig720.empty().copy(slots = List(5) { Slot720.FullAuto }).toJson())
+        fake.unreadableAt = 5
+
+        runAutoPurchase(context, fake, store)
+
+        val result = "제 ${round}회 · 4게임\n1조 482911\n1조 482912\n1조 482913\n1조 482914" +
+            "\n⚠️ 1게임은 결과를 확인하지 못했습니다. 내역을 확인해주세요.\n사유: 서버 응답 오류 (/connPro.do, HTTP 503) — 결과 불명, 재시도 금지"
+        assertEquals(result, notifications.awaitSingle().text)
+        val home = store.getLastAutoRun()!!.body
+        assertTrue(home, home.startsWith("$result\n문의용 정보: HTTP 503 · "))
+        assertEquals(5_000, store.spentInRound(round))
     }
 }

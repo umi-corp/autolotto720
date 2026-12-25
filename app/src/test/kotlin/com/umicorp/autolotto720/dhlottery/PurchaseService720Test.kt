@@ -348,7 +348,7 @@ class PurchaseService720Test {
         server.dispatcher = fake
         val r = service().purchase(5, theRound())
         assertEquals(listOf(1, 1, 0, 3), counts(r))
-        assertEquals("서버 응답 오류 (/connPro.do) — 결과 불명, 재시도 금지", r.partialFailure?.cause?.message)
+        assertEquals("서버 응답 오류 (/connPro.do, HTTP 200) — 결과 불명, 재시도 금지", r.partialFailure?.cause?.message)
         assertEquals(2, fake.paths.count { it == "/connPro.do" })
     }
 
@@ -449,5 +449,12 @@ class PurchaseService720Test {
         server.shutdown()
         assertTrue(runCatching { DhlotterySession(elUrl = session.elUrl).run { postOnce(el("/x"), "q=1") { sent++ } } }.isFailure)
         assertEquals(1, sent)
+    }
+
+    @Test
+    fun `payment without any reply names no http status`() = runBlocking {
+        server.dispatcher = replyOn("/connPro.do", 2, MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        val cause = service().purchase(2, theRound()).partialFailure!!.cause
+        assertEquals("서버 응답 오류 (/connPro.do) — 결과 불명, 재시도 금지", cause.message)
     }
 }

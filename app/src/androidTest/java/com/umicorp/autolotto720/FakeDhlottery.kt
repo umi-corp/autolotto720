@@ -14,12 +14,13 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 기기 안에서 도는 가짜 동행복권(로그인·잔액·모든조 세트 구매·구매 내역). 실계정·실결제 없이 앱의 실제 서비스 코드가 이 서버를 부른다.
- * [onConnPro]는 세트 k의 결제 요청이 도착했을 때 응답 전에 불린다(k는 1부터).
+ * [onConnPro]는 세트 k의 결제 요청이 도착했을 때 응답 전에 불린다(k는 1부터). [unreadableAt]번째 결제에는 503 HTML로 답한다.
  */
 class FakeDhlottery(
     var balance: Int = 50_000,
     var onConnPro: (set: Int) -> Unit = {},
     var history: List<HistoryOrder> = emptyList(),
+    var unreadableAt: Int = 0,
 ) {
     data class HistoryOrder(val round: Int, val number: String)
 
@@ -64,10 +65,13 @@ class FakeDhlottery(
         "/connPro.do" -> {
             val set = connPro.incrementAndGet()
             onConnPro(set)
-            val number = setNumber(set)
-            val rows = (1..5).joinToString(",") { "$number|20261216000$set|100$it|0|$it" }
-            val inner = JSONObject().put("resultCode", "100").put("data", JSONObject().put("ltPrchsQty", 5).put("prchsLtNoInfoLstCn", rows))
-            enc(JSONObject().put("resultCode", "100").put("resultMsg", inner.toString()))
+            if (set == unreadableAt) MockResponse().setResponseCode(503).setHeader("Content-Type", "text/html").setBody("<html></html>")
+            else {
+                val number = setNumber(set)
+                val rows = (1..5).joinToString(",") { "$number|20261216000$set|100$it|0|$it" }
+                val inner = JSONObject().put("resultCode", "100").put("data", JSONObject().put("ltPrchsQty", 5).put("prchsLtNoInfoLstCn", rows))
+                enc(JSONObject().put("resultCode", "100").put("resultMsg", inner.toString()))
+            }
         }
         "/mypage/selectMyLotteryledger.do" -> json(JSONObject().put("data", JSONObject().put("list", JSONArray(history.map(::ledgerItem)))))
         "/", "/login", "/main", "/mypage/mylotteryledger", "/game/TotalGame.jsp" -> MockResponse().setBody("ok")
