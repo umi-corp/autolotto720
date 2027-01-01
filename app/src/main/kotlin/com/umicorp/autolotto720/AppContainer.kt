@@ -649,7 +649,10 @@ class AppContainer internal constructor(
         // 커밋~해제는 취소 불가 — 중간에 끊겨 "가드 미기록 + PENDING 해제"가 되면 이중결제 창이 열린다(F3와 동일 정책).
         withContext(NonCancellable) {
             val roundSpend = BudgetGuard.spentInRound(BudgetGuard.parseLedger(store.getSpendLedger()), pending.round)
-            if (!isPendingCoveredByHistory(pendingRaw, roundSpend, tickets)) return@withContext null
+            if (!isPendingCoveredByHistory(pendingRaw, roundSpend, tickets)) {
+                pendingWithoutSeen(pendingRaw, tickets)?.let { runCatching { store.setPendingPurchase(it) } }
+                return@withContext null
+            }
             // 아래 셋은 instantPurchase 성공 경로의 `committed && ledgerOk` 불변식과 같은 계약 — 하나라도 실패하면 해제 금지.
             if (!runCatching { store.setLastPurchase(pending.round, userId) }.getOrDefault(false)) return@withContext null
             // 시도가 아직 원장에 없을 때만 보충 — 이미 반영됐으면 중복 계상 금지.
@@ -1024,10 +1027,24 @@ fun pendingJson(
 /** 미결 구매 [raw]를 이 회차 내역 [history]가 전부 설명하는가. 금액이 차고, [raw]에 적힌 티켓이 있으면 그 티켓도 내역에 있어야 한다. */
 fun isPendingCoveredByHistory(raw: String?, roundSpend: Int, history: List<Ticket720>): Boolean {
     val pending = parsePending(raw) ?: return false
-    val listed = org.json.JSONObject(raw.orEmpty()).optJSONArray("tickets")
-    val tickets = List(listed?.length() ?: 0) { listed!!.optString(it) }
     return isRoundCoveredByHistory(pending.round, expectedRoundAmount(roundSpend, pending.amount, parsePendingLedgerOk(raw)), history) &&
-        history.hasTickets(pending.round, tickets)
+        history.hasTickets(pending.round, pendingTickets(raw))
+}
+
+/** 미결 구매 [raw]의 티켓 중 일부만 [history]에 있으면 그 티켓과 금액을 뺀 기록. 있는 티켓이 없거나 전부 있으면 null. */
+fun pendingWithoutSeen(raw: String?, history: List<Ticket720>): String? {
+    val pending = parsePending(raw) ?: return null
+    val (seen, unseen) = pendingTickets(raw).partition { history.hasTickets(pending.round, listOf(it)) }
+    if (seen.isEmpty() || unseen.isEmpty()) return null
+    return pendingJson(
+        pending.round, pending.epochDay, pending.amount - seen.size * UNIT_PRICE.toInt(), parsePendingLedgerOk(raw), parsePendingOwner(raw), unseen,
+    )
+}
+
+/** PENDING JSON에 적힌 "조:번호" 목록. */
+private fun pendingTickets(raw: String?): List<String> {
+    val listed = org.json.JSONObject(raw.orEmpty()).optJSONArray("tickets")
+    return List(listed?.length() ?: 0) { listed!!.optString(it) }
 }
 
 /** [round] 회차 내역에 "조:번호" [tickets]가 모두 있는가. */

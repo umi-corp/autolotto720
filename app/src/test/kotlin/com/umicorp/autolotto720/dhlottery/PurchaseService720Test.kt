@@ -418,7 +418,7 @@ class PurchaseService720Test {
         val redirect = MockResponse().setResponseCode(302)
             .addHeader("Location", "/tester/pt720/login.do;jsessionid=SECRET?id=tester")
             .addHeader("Set-Cookie", "JSESSIONID=ROTATED; Path=/")
-        assertEquals("HTTP 200 · text/html · server-error 40 · pay#2 +Nms", diagnosisOf(html))
+        assertEquals("HTTP 200 · text/html · server-error 40 \"error ocurred!\" · pay#2 +Nms", diagnosisOf(html))
         assertEquals("HTTP 302 · /#/#/login.do · empty 0 · pay#2 +Nms · new-session", diagnosisOf(redirect))
         assertEquals("HTTP 403 · other 13 · pay#2 +Nms", diagnosisOf(MockResponse().setResponseCode(403).setBody("tester99 1234")))
         assertEquals("HTTP 200 · json 8 · JSONException · pay#2 +Nms", diagnosisOf(MockResponse().setBody("""{"q":"ab""")))

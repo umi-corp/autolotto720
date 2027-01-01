@@ -230,4 +230,47 @@ class InstantSetPurchaseTest {
         assertEquals(4, (e as AppContainer.PurchaseResultUnknownException).failure?.notTriedGames)
         assertEquals(SpendEntry(round, today, 1_000), parsePending(store.getPendingPurchase()))
     }
+
+    /** 같은 번호 1~5조를 결제 한 번으로 산 구매가 결과 불명으로 끝났다. */
+    private fun buySameNumber(seen: List<Ticket720>) = runBlocking {
+        val unknown = PaymentUnknownException(
+            "결과 불명", null, tickets = (1..5).map { "$it:574067" }, diagnosis = PaymentDiagnosis(emptyList(), null, 1, null, false),
+        )
+        instantBuyGames(
+            games = 5, round = round, epochDay = today, owner = owner, store = store,
+            ledgerSnapshot = BudgetGuard.parseLedger(store.getSpendLedger()),
+            purchase = { throw unknown }, history = { seen },
+        )
+    }
+
+    @Test fun `five same-number tickets unknown are confirmed when the history shows all five`() {
+        val r = buySameNumber(seen = tickets(5))
+
+        assertTrue(r.confirmedByHistory)
+        assertEquals(5, r.tickets.size)
+        assertEquals(5_000, r.amount)
+        assertNull(r.partialFailure)
+        assertNull(store.getPendingPurchase())
+        assertEquals(5_000, spentInRound())
+    }
+
+    @Test fun `three of five same-number tickets in the history are told apart from the two still unknown`() {
+        val r = buySameNumber(seen = tickets(3))
+
+        assertTrue(r.confirmedByHistory)
+        assertEquals(listOf(1, 2, 3), r.tickets.map { it.jo })
+        assertEquals(3_000, r.amount)
+        assertEquals(2, r.partialFailure?.unknownGames)
+        assertEquals(listOf("4:574067", "5:574067"), r.partialFailure?.unknownTickets)
+        assertEquals(SpendEntry(round, today, 2_000), parsePending(store.getPendingPurchase()))
+        assertEquals(5_000, spentInRound())
+        assertEquals(round, store.getLastPurchasedRound())
+    }
+
+    @Test fun `five same-number tickets unknown with none in the history keep blocking for 5,000`() {
+        val e = runCatching { buySameNumber(seen = tickets(5, "012345")) }.exceptionOrNull()
+
+        assertEquals(5, (e as AppContainer.PurchaseResultUnknownException).failure?.unknownGames)
+        assertEquals(SpendEntry(round, today, 5_000), parsePending(store.getPendingPurchase()))
+    }
 }

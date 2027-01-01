@@ -415,7 +415,7 @@ class AutoPurchaseWorker internal constructor(
             // [notify] 실패는 구매가 이미 커밋(setLastPurchasedRound)된 뒤 알림 표시만 실패한 것 → 구매 완료로 안내.
             msg.contains("[notify]") -> "구매는 완료되었으나 알림 표시에 실패했습니다."
             // API 응답 메시지 그대로 전달 (주간구매금액 초과 등)
-            msg.contains("구매 실패:") -> msg.replace("[purchase] ", "")
+            msg.contains("구매 실패:") || msg.contains("구매되지 않았습니다") -> msg.replace("[purchase] ", "")
             else -> "자동 구매에 실패했습니다. 앱을 열어 상태를 확인해주세요."
         }
     }

@@ -48,7 +48,7 @@ suspend fun buyGames(
     }
     val unknownAmount = (r.partialFailure?.unknownGames ?: 0) * price
     val pending = if (unknownAmount > 0)
-        pendingJson(round, epochDay, unknownAmount, ledgerOk = true, owner = owner, tickets = r.partialFailure?.payment?.tickets.orEmpty())
+        pendingJson(round, epochDay, unknownAmount, ledgerOk = true, owner = owner, tickets = r.partialFailure?.unknownTickets.orEmpty())
     else null
     val recorded = withContext(NonCancellable) {
         runCatching { store.recordSet(round, owner, epochDay, r.amount + unknownAmount, pending, progress = null) }.getOrDefault(false)

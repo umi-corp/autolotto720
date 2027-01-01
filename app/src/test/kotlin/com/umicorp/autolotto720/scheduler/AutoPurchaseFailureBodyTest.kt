@@ -76,4 +76,10 @@ class AutoPurchaseFailureBodyTest {
         a.initCause(b)
         assertFalse(a.isConnectivityFailure())
     }
+
+    @Test
+    fun `a same-number purchase stopped before payment says nothing was bought and why`() {
+        val reason = "5게임은 구매되지 않았습니다.\n사유: 동행복권 서버 응답을 읽지 못해 결제 전에 멈췄고 결제되지 않았습니다."
+        assertEquals(reason, bodyFor(Exception("[purchase] $reason")))
+    }
 }
