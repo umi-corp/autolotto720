@@ -99,7 +99,7 @@ private fun confirmPartByHistory(unknown: PurchaseResult720, store: SecureStore,
     val rest = pendingWithoutSeen(store.getPendingPurchase(), seen) ?: return null
     runCatching { store.setPendingPurchase(rest) }
     val failure = requireNotNull(unknown.partialFailure)
-    val unseen = failure.unknownTickets.filterNot { seen.hasTickets(unknown.round, listOf(it)) }
+    val unseen = pendingTickets(rest)
     return unknown.copy(
         tickets = seen.filter { it.round == unknown.round }, amount = (failure.unknownGames - unseen.size) * UNIT_PRICE.toInt(), confirmedByHistory = true,
         partialFailure = failure.copy(unknownGames = unseen.size, unknownTickets = unseen),
@@ -116,7 +116,7 @@ private suspend fun confirmByHistory(
     val failure = requireNotNull(unknown.partialFailure)
     val amount = failure.unknownGames * UNIT_PRICE.toInt()
     val expected = BudgetGuard.spentInRound(ledgerSnapshot, unknown.round) + amount
-    if (!isRoundCoveredByHistory(unknown.round, expected, seen) || !seen.hasTickets(unknown.round, failure.payment?.tickets.orEmpty())) {
+    if (!isRoundCoveredByHistory(unknown.round, expected, seen) || !seen.hasTickets(unknown.round, failure.unknownTickets)) {
         throw AppContainer.PurchaseResultUnknownException(failure.cause, failure)
     }
     val confirmed = unknown.copy(

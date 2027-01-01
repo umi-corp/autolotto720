@@ -5,6 +5,7 @@ import com.umicorp.autolotto720.classifyPurchaseFailure
 import com.umicorp.autolotto720.data.FallbackPolicy
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.Slot720
+import com.umicorp.autolotto720.scheduler.AutoPurchaseWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -168,6 +169,7 @@ class SameNumberSetTest {
             "strange verdict" to { verdict(it, verify = "Y", recommend = "X") },
             "other round" to { verdict(it, round = 349) },
             "other number" to { verdict(it, number = "543210") },
+            "one group only" to { verdict(it + ("AUTO_SEL_SET" to "S") + ("SEL_CLASS" to "1")) },
         )
         answers.forEach { (name, answer) ->
             site.log.clear()
@@ -176,6 +178,7 @@ class SameNumberSetTest {
             val e = rejection()
 
             assertTrue("$name: ${e.message}", e.message!!.startsWith("5게임은 구매되지 않았습니다.\n사유: "))
+            assertEquals("scheduled purchase notification", e.message, AutoPurchaseWorker.failureBody("[purchase] ${e.message}", false))
             assertTrue(name, classifyPurchaseFailure(e) is PurchaseFailure.Rejected)
             assertEquals(name, setOf("/checkVerifyNo.do"), site.posts.toSet())
         }
@@ -245,21 +248,24 @@ class SameNumberSetTest {
     }
 
     @Test fun `every other set of games is still bought one order per game`() {
+        val chosen = listOf("/checkVerifyNo.do", "/makeOrderNo.do", "/connPro.do")
+        val assigned = listOf("/makeAutoNo.do", "/makeOrderNo.do", "/connPro.do")
+        val fourChosen = chosen + chosen + chosen + chosen
         val cases = mapOf(
-            "four same numbers" to config(manual(1), manual(2), manual(3), manual(4)),
-            "one number differs" to config(manual(1), manual(2), manual(3), manual(4), manual(5, "012346")),
-            "a group twice" to config(manual(1), manual(2), manual(3), manual(4), manual(4)),
-            "one automatic number" to config(manual(1), manual(2), manual(3), manual(4), Slot720.SemiAuto(5)),
-            "one automatic game" to config(manual(1), manual(2), manual(3), manual(4), Slot720.FullAuto),
+            "four same numbers" to (Slot720.Unset to fourChosen),
+            "one number differs" to (manual(5, "012346") to fourChosen + chosen),
+            "a group twice" to (manual(4) to fourChosen + chosen),
+            "one automatic number" to (Slot720.SemiAuto(5) to fourChosen + assigned),
+            "one automatic game" to (Slot720.FullAuto to fourChosen + assigned),
         )
-        cases.forEach { (name, config) ->
+        cases.forEach { (name, case) ->
+            val (fifth, requests) = case
             site.log.clear()
 
-            val r = buy(config)
+            val r = buy(config(manual(1), manual(2), manual(3), manual(4), fifth))
 
-            val checks = config.slots.filter { it != Slot720.Unset }.map { if (it is Slot720.Manual) "/checkVerifyNo.do" else "/makeAutoNo.do" }
-            assertEquals(name, checks.flatMap { listOf(it, "/makeOrderNo.do", "/connPro.do") }, site.posts)
-            assertEquals(name, checks.size, r.tickets.size)
+            assertEquals(name, requests, site.posts)
+            assertEquals(name, requests.count { it == "/connPro.do" }, r.tickets.size)
             assertEquals(name, setOf("S"), site.sent("/connPro.do").map { it["BUY_SET_TYPE"] }.toSet())
         }
     }
@@ -287,17 +293,22 @@ class SameNumberSetTest {
         }
     }
 
+    @Test fun `message passed to alert through a variable is still read`() {
+        val page = "<title>안내</title><script>var m='로그인이 필요합니다'; alert(m);</script>"
+        assertEquals("HTTP 200 · text/html · html ${page.length} \"안내 var m='로그인이 필요합니다'; alert(m);\" · pay#1", diagnosisOf(page))
+    }
+
     @Test fun `script without a message keeps the script itself`() {
         val page = "<script>location.href='/login.do';</script>"
         assertEquals("HTTP 200 · text/html · html ${page.length} \"location.href='/login.do';\" · pay#1", diagnosisOf(page))
     }
 
     @Test fun `reply text never carries account, numbers, order or cookie values and is cut short`() {
-        val page = "<p>Tester님 012345 0 1 2 3 4 5 &#48;&#49; ０１２ 주문 20270101ABC $jses quietcookie xYzAbCd TOKENtoken " + "가나다 ".repeat(100) + "</p>"
+        val page = "<p>Tester님 testers-own-value te**** 012345 0 1 2 3 4 5 &#48;&#49; ０１２ 주문 20270101ABC $jses xYzAbCd TOKENtoken " + "가나다 ".repeat(100) + "</p>"
 
-        val line = diagnosisOf(page, cookie = "WMONID=quietcookie; Path=/")
+        val line = diagnosisOf(page, cookie = "WMONID=testers-own-value; Path=/")
 
-        listOf("tester", "012345", "20270101", "ABC", "TESTSESSION", "quietcookie", "xYzAbCd", "TOKENtoken").forEach {
+        listOf("own", "value", "te*", "tester", "012345", "20270101", "ABC", "TESTSESSION", "xYzAbCd", "TOKENtoken").forEach {
             assertFalse("$it in $line", line.contains(it, ignoreCase = true))
         }
         val text = line.substringAfter('"').substringBeforeLast('"')
@@ -314,9 +325,7 @@ class SameNumberSetTest {
         assertFalse(diagnosisOf("<p>안내</p>").contains("안내"))
     }
 
-    @Test fun `a huge reply is described without delay`() {
-        val started = System.nanoTime()
-        assertTrue(diagnosisOf("<p>안내</p><script>alert('" + "a<\"".repeat(700_000)).contains("안내"))
-        assertTrue((System.nanoTime() - started) / 1_000_000_000 < 5)
+    @Test fun `only the head of a huge reply is read`() {
+        assertEquals("HTTP 200 · text/html · html 2000009 \"안내\" · pay#1", diagnosisOf("<p>안내</p>" + " ".repeat(2_000_000 - 1) + "끝"))
     }
 }

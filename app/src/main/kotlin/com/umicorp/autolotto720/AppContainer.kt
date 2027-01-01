@@ -636,7 +636,7 @@ class AppContainer internal constructor(
      *
      * 재커밋이 핵심: PENDING은 커밋 실패 시 마지막 남은 회차 가드라, 디스크 가드를 세우지 않고 지우면
      * 프로세스 재시작 뒤 같은 회차를 다시 산다. **가드·원장·해제 셋 중 하나라도 실패하면 아무것도 지우지 않고**
-     * null을 돌려 PENDING에 백업 역할을 계속 맡긴다. 판정은 [isRoundCoveredByHistory](금액 대조, fail-closed).
+     * null을 돌려 PENDING에 백업 역할을 계속 맡긴다. 내역에 티켓 일부만 있으면 그 티켓만 PENDING에서 빼고 null이다. 판정은 [isRoundCoveredByHistory](금액 대조, fail-closed).
      *
      * 호출부가 [PurchaseLock]을 잡은 상태를 전제한다(락 재진입 없음).
      */
@@ -1042,7 +1042,7 @@ fun pendingWithoutSeen(raw: String?, history: List<Ticket720>): String? {
 }
 
 /** PENDING JSON에 적힌 "조:번호" 목록. */
-private fun pendingTickets(raw: String?): List<String> {
+fun pendingTickets(raw: String?): List<String> {
     val listed = org.json.JSONObject(raw.orEmpty()).optJSONArray("tickets")
     return List(listed?.length() ?: 0) { listed!!.optString(it) }
 }

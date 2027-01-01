@@ -55,28 +55,26 @@ private const val HTML_TEXT_LIMIT = 100
 private const val MIN_COOKIE_VALUE = 4
 
 /**
- * HTML 응답에서 alert 문구와 보이는 글자(둘 다 없으면 스크립트)를 뽑아 [maskReply]로 가린 앞 [HTML_TEXT_LIMIT]자.
+ * HTML 응답에서 alert 문구와 보이는 글자를(문구를 바로 적은 alert가 없으면 스크립트째) 뽑아 [maskReply]로 가린 앞 [HTML_TEXT_LIMIT]자.
  * HTML이 아니거나, 가릴 [account]를 모르거나, 뽑지 못하면 null — 결제 판정에는 영향을 주지 않는다.
  */
 private fun htmlText(response: Response, body: String, account: String): String? = runCatching {
     val isHtml = bodyKind(body) != "json" && (body.trimStart().startsWith("<") || response.body?.contentType()?.subtype == "html")
     if (!isHtml || account.isBlank()) return null
     val page = body.take(HTML_READ_LIMIT)
-    val tag = Regex("<[^>]*>")
-    val alerts = Regex("alert\\s*\\(\\s*([\"'])(.{0,300}?)\\1", RegexOption.DOT_MATCHES_ALL).findAll(page).map { it.groupValues[2] }
-    val visible = page
-        .replace(Regex("<(script|style)\\b.*?</\\1\\s*>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), " ")
-        .replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), " ")
-        .replace(tag, " ")
-    val text = (alerts + visible).joinToString(" ").ifBlank { page.replace(tag, " ") }
-    maskReply(text, listOf(account) + cookieValues(response)).take(HTML_TEXT_LIMIT).ifBlank { null }
+    val anyCase = setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+    val markup = Regex("<style\\b.*?</style\\s*>|<!--.*?-->|<[^>]*>", anyCase)
+    val alerts = Regex("alert\\s*\\(\\s*([\"'])(.{0,300}?)\\1", RegexOption.DOT_MATCHES_ALL).findAll(page).map { it.groupValues[2] }.toList()
+    val shown = if (alerts.isEmpty()) page else page.replace(Regex("<script\\b.*?</script\\s*>", anyCase), " ")
+    val text = (alerts + shown.replace(markup, " ")).joinToString(" ")
+    maskReply(text, (cookieValues(response) + account).sortedByDescending { it.length }).take(HTML_TEXT_LIMIT).ifBlank { null }
 }.getOrNull()
 
-/** [secrets], 숫자, 낱말로 보이지 않는 영문(세션 값 등)을 #로 바꾸고 공백을 줄인다. */
+/** [secrets](긴 것부터), 숫자, 낱말로 보이지 않는 영문(세션 값, 일부만 가린 아이디 등)을 #로 바꾸고 공백을 줄인다. */
 private fun maskReply(text: String, secrets: List<String>): String = secrets
     .fold(text) { masked, secret -> masked.replace(secret, "#", ignoreCase = true) }
     .replace(Regex("\\\\[nrt]|&[A-Za-z]+;"), " ")
-    .replace(Regex("[A-Za-z0-9_]+")) { if (it.value.matches(Regex("[A-Z]?[a-z]{1,19}|[A-Z]{1,19}"))) it.value else "#" }
+    .replace(Regex("[A-Za-z0-9_]+\\**")) { if (it.value.matches(Regex("[A-Z]?[a-z]{1,19}|[A-Z]{1,19}"))) it.value else "#" }
     .replace(Regex("\\p{Nd}"), "#")
     .replace(Regex("#(\\s*#)+"), "#")
     .replace(Regex("\\s+"), " ")

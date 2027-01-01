@@ -63,7 +63,10 @@ class PurchaseService720(
         }
         if (specs.isEmpty()) throw DhlotteryException("구매할 게임이 없습니다 (번호 탭에서 설정하세요)")
         if (specs.size > 5) throw DhlotteryException("온라인 구매 한도는 5게임입니다 (현재: ${specs.size})")
-        config.sameNumber?.let { number -> purchaseSameNumber(round, number, caller) }?.let { return@paying it }
+        config.sameNumber?.let { number ->
+            val bought = purchaseSameNumber(round, number, caller)
+            if (bought != null) return@paying bought
+        }
         purchaseGames(specs, config.fallback, round, caller)
     }
 
@@ -110,14 +113,7 @@ class PurchaseService720(
     // round는 호출부(PurchaseLock 안)가 확정해 주입 — 서비스 내부 재계산 금지(TOCTOU 방지, 모든 경로 동일 회차).
     private fun purchaseGames(specs: List<GameSpec>, fallback: FallbackPolicy, round: Int, caller: Job): PurchaseResult720 {
         require(specs.size in 1..5) { "게임 수는 1~5개여야 합니다: ${specs.size}" }
-        // 세션 확립(el JSESSIONID 발급) + USER_ID 추출을 먼저 — freeze는 그 다음이어야 game.jsp 쿠키가 저장된다.
-        val userId = establishGameSession()
-        if (elJsessionId() == null) throw DhlotteryException("게임 세션 확립 실패 (로그인 상태를 확인하세요)")
-
-        // 이후 구매 동안 el JSESSIONID 고정 — 서버가 응답에서 회전시켜도 주문(makeOrderNo)과 결제(connPro)가
-        // 같은 세션에 묶이게 한다(회전 시 주문 유실 방지). 브라우저 동작과 동일.
-        session.cookies.freeze("JSESSIONID")
-        try {
+        return inGameSession { userId ->
             // GIVE_UP 폴백으로 스킵된 게임은 null → 제외. connPro 성공이 다음 게임의 "구매 진행중" 락을 해제.
             // 전부 스킵돼 빈 결과가 나올 수 있음(지정번호 점유 + 구매 포기) — 이는 오류가 아니라 정책상 정상 결과.
             // 게임 도중 오류(한도 초과 등): 이미 결제된 게임이 있으면 버리지 않고 남은 게임을 중단, 부분 성공으로
@@ -146,7 +142,21 @@ class PurchaseService720(
                 }
                 if (ticket != null) tickets += ticket
             }
-            return PurchaseResult720(round, tickets, tickets.size * UNIT_PRICE, failure)
+            PurchaseResult720(round, tickets, tickets.size * UNIT_PRICE, failure)
+        }
+    }
+
+    /** 게임 세션을 열고 [buy]에 USER_ID를 넘긴다. */
+    private inline fun <T> inGameSession(buy: (userId: String) -> T): T {
+        // 세션 확립(el JSESSIONID 발급) + USER_ID 추출을 먼저 — freeze는 그 다음이어야 game.jsp 쿠키가 저장된다.
+        val userId = establishGameSession()
+        if (elJsessionId() == null) throw DhlotteryException("게임 세션 확립 실패 (로그인 상태를 확인하세요)")
+
+        // 이후 구매 동안 el JSESSIONID 고정 — 서버가 응답에서 회전시켜도 주문(makeOrderNo)과 결제(connPro)가
+        // 같은 세션에 묶이게 한다(회전 시 주문 유실 방지). 브라우저 동작과 동일.
+        session.cookies.freeze("JSESSIONID")
+        try {
+            return buy(userId)
         } finally {
             session.cookies.unfreeze("JSESSIONID")
         }
@@ -157,33 +167,21 @@ class PurchaseService720(
      * 티켓은 응답 prchsLtNoInfoLstCn 행 수(N)로 판정: N=5 완전, 1≤N<5 부분(전액 원장·PartialFailure),
      * N=0/형식이상 결과 불명 throw. connPro 이후 실패는 명시 거절만 확정, 그 외 "결과 불명" 마커.
      */
-    private fun purchaseSet(round: Int, caller: Job): PurchaseResult720 {   // round 주입, 폴백 개념 없음(자동번호 1개 배정)
-        val userId = establishGameSession()
-        if (elJsessionId() == null) throw DhlotteryException("게임 세션 확립 실패 (로그인 상태를 확인하세요)")
-        session.cookies.freeze("JSESSIONID")
-        try {
-            val number = assignSetNumber(round)
-            caller.ensureActive()
-            return buySet(round, number, userId, manual = false)
-        } finally {
-            session.cookies.unfreeze("JSESSIONID")
-        }
+    private fun purchaseSet(round: Int, caller: Job): PurchaseResult720 = inGameSession { userId ->   // round 주입, 폴백 개념 없음(자동번호 1개 배정)
+        val number = assignSetNumber(round)
+        caller.ensureActive()
+        buySet(round, number, userId, manual = false)
     }
 
     /** 지정번호 [number]의 1~5조를 번호 확인 1회, 주문 1회, 결제 1회로 산다. 서버가 살 수 없는 번호라고 답하면 주문 없이 null. */
-    private fun purchaseSameNumber(round: Int, number: String, caller: Job): PurchaseResult720? {
-        val userId = establishGameSession()
-        if (elJsessionId() == null) throw DhlotteryException("게임 세션 확립 실패 (로그인 상태를 확인하세요)")
-        session.cookies.freeze("JSESSIONID")
+    private fun purchaseSameNumber(round: Int, number: String, caller: Job): PurchaseResult720? = inGameSession { userId ->
         try {
             if (!verifySetAvailable(round, number)) return null
             caller.ensureActive()
-            return buySet(round, number, userId, manual = true)
+            buySet(round, number, userId, manual = true)
         } catch (e: Exception) {
             if (e is PaymentUnknownException || e is CancellationException) throw e
             throw DhlotteryException("5게임은 구매되지 않았습니다.\n사유: ${e.asPurchaseFailure().message}", e)
-        } finally {
-            session.cookies.unfreeze("JSESSIONID")
         }
     }
 
@@ -196,11 +194,11 @@ class PurchaseService720(
         requireSuccess(r, "세트 번호 확인")
         val verify = verifyField(r, 1, "verifyYn")
         val recommend = verifyField(r, 2, "recommendYN")
-        val sameNumber = verifyField(r, 6, "selLotNo").split(",").all { it == number }
+        val numberMatches = verifyField(r, 6, "selLotNo").split(",").all { it == number }
         return when {
-            verifyField(r, 3, "round") != round.toString() -> throw DhlotteryException(BEFORE_PAYMENT_MESSAGE)
+            verifyField(r, 3, "round") != round.toString() || verifyField(r, 4, "autoSelSet") == "S" -> throw DhlotteryException(BEFORE_PAYMENT_MESSAGE)
             verify == "N" || verify == "Y" && recommend == "Y" -> false
-            verify == "Y" && recommend == "N" && sameNumber -> true
+            verify == "Y" && recommend == "N" && numberMatches -> true
             else -> throw DhlotteryException(BEFORE_PAYMENT_MESSAGE)
         }
     }
