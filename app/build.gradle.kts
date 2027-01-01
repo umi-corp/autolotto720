@@ -22,8 +22,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 31          // Android 12 — dynamic color / M3 Expressive 풀 적용, 폴백 불필요
         targetSdk = 36
-        versionCode = 26
-        versionName = "1.2.3"
+        versionCode = 27
+        versionName = "1.2.4"
     }
 
     if (keystorePropertiesFile.exists()) {
