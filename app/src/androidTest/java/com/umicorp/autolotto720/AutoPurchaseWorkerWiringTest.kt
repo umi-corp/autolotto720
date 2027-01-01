@@ -5,11 +5,13 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.ListenableWorker
+import com.umicorp.autolotto720.data.FallbackPolicy
 import com.umicorp.autolotto720.data.NumberConfig720
 import com.umicorp.autolotto720.data.SecureStore
 import com.umicorp.autolotto720.data.Slot720
 import com.umicorp.autolotto720.dhlottery.Round720
 import com.umicorp.autolotto720.scheduler.AlarmScheduler
+import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -115,5 +117,56 @@ class AutoPurchaseWorkerWiringTest {
         val home = store.getLastAutoRun()!!.body
         assertTrue(home, home.startsWith("$result\n문의용 정보: HTTP 503 · "))
         assertEquals(5_000, store.spentInRound(round))
+    }
+
+    private fun saveSameNumberInAllGroups() {
+        store.setLanguage("ko")
+        val slots = (1..5).map { Slot720.Manual(it, listOf(0, 1, 2, 3, 4, 5)) }
+        store.setNumberConfig(NumberConfig720.empty().copy(slots = slots, fallback = FallbackPolicy.GIVE_UP).toJson())
+    }
+
+    @Test fun sameNumberInAllGroupsIsPaidOnceAndReportedAsFiveGames() {
+        saveSameNumberInAllGroups()
+
+        runAutoPurchase(context, fake, store)
+
+        val result = "제 ${round}회 · 5게임\n" + (1..5).joinToString("\n") { "${it}조 012345" }
+        assertEquals(result, notifications.awaitSingle().text)
+        assertEquals(result, store.getLastAutoRun()?.body)
+        assertEquals(1, fake.payments)
+        assertEquals(5_000, store.spentInRound(round))
+        assertNull(store.getPendingPurchase())
+    }
+
+    @Test fun unknownPaymentOfFiveTicketsKeepsTheReplyTextOnTheHomeCardOnly() {
+        saveSameNumberInAllGroups()
+        fake.unreadableAt = 1
+        fake.unreadable = MockResponse().setHeader("Content-Type", "text/html;charset=UTF-8")
+            .setBody("<html><script>alert(\"fakeuser님 012345 처리 중 오류입니다\");</script><body>Error occurred</body></html>")
+
+        runAutoPurchase(context, fake, store)
+
+        val result = "제 ${round}회 · 0게임\n⚠️ 5게임은 결과를 확인하지 못했습니다. 내역을 확인해주세요." +
+            "\n사유: 서버 응답 오류 (/connPro.do, HTTP 200) — 결과 불명, 재시도 금지"
+        assertEquals(result, notifications.awaitSingle().text)
+        val home = store.getLastAutoRun()!!.body
+        assertTrue(home, home.startsWith("$result\n문의용 정보: HTTP 200 · text/html · server-error "))
+        assertTrue(home, home.endsWith(" \"#님 # 처리 중 오류입니다 Error occurred\" · pay#1 · balance-after>=5000"))
+        assertEquals(1, fake.payments)
+        assertEquals(5_000, store.spentInRound(round))
+        assertEquals(5_000, parsePending(store.getPendingPurchase())?.amount)
+    }
+
+    @Test fun aGroupAlreadySoldBuysTheOtherFourGameByGame() {
+        saveSameNumberInAllGroups()
+        fake.takenGroup = 2
+
+        runAutoPurchase(context, fake, store)
+
+        val result = "제 ${round}회 · 4게임\n" + listOf(1, 3, 4, 5).joinToString("\n") { "${it}조 012345" } +
+            "\n⚠️ 나머지 1게임은 구매되지 않았습니다. 내역을 확인해주세요."
+        assertEquals(result, notifications.awaitSingle().text)
+        assertEquals(4, fake.payments)
+        assertEquals(4_000, store.spentInRound(round))
     }
 }

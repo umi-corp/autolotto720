@@ -8,19 +8,23 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLDecoder
 import java.security.KeyPairGenerator
 import java.security.interfaces.RSAPublicKey
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 기기 안에서 도는 가짜 동행복권(로그인·잔액·모든조 세트 구매·구매 내역). 실계정·실결제 없이 앱의 실제 서비스 코드가 이 서버를 부른다.
- * [onConnPro]는 세트 k의 결제 요청이 도착했을 때 응답 전에 불린다(k는 1부터). [unreadableAt]번째 결제에는 503 HTML로 답한다.
+ * 기기 안에서 도는 가짜 동행복권(로그인·잔액·모든조 세트와 지정번호 구매·구매 내역). 실계정·실결제 없이 앱의 실제 서비스 코드가 이 서버를 부른다.
+ * [onConnPro]는 세트 k의 결제 요청이 도착했을 때 응답 전에 불린다(k는 1부터). [unreadableAt]번째 결제에는 [unreadable]로 답한다.
+ * [takenGroup]조의 지정번호는 이미 팔렸다고 답한다.
  */
 class FakeDhlottery(
     var balance: Int = 50_000,
     var onConnPro: (set: Int) -> Unit = {},
     var history: List<HistoryOrder> = emptyList(),
     var unreadableAt: Int = 0,
+    var unreadable: MockResponse = MockResponse().setResponseCode(503).setHeader("Content-Type", "text/html").setBody("<html></html>"),
+    var takenGroup: Int = 0,
 ) {
     data class HistoryOrder(val round: Int, val number: String)
 
@@ -61,15 +65,24 @@ class FakeDhlottery(
             val number = setNumber(autoNo.incrementAndGet())
             enc(JSONObject().put("resultCode", "100").put("selClsNo", "1,2,3,4,5").put("selLotNo", number))
         }
+        "/checkVerifyNo.do" -> {
+            val asked = form(req)
+            val allGroups = asked["AUTO_SEL_SET"] == "SA"
+            val taken = takenGroup != 0 && (allGroups || asked["SEL_CLASS"] == "$takenGroup")
+            enc(
+                JSONObject().put("resultCode", "100")
+                    .put("resultMsg", "100/Y/${if (taken) "Y" else "N"}/${asked["ROUND"]}/${asked["AUTO_SEL_SET"]}/${asked["SEL_CLASS"]}/${asked["SEL_NO"]}/M"),
+            )
+        }
         "/makeOrderNo.do" -> enc(JSONObject().put("resultCode", "100").put("orderNo", "1").put("orderDate", "2026-12-16 10:00:00"))
         "/connPro.do" -> {
             val set = connPro.incrementAndGet()
             onConnPro(set)
-            if (set == unreadableAt) MockResponse().setResponseCode(503).setHeader("Content-Type", "text/html").setBody("<html></html>")
+            if (set == unreadableAt) unreadable
             else {
-                val number = setNumber(set)
-                val rows = (1..5).joinToString(",") { "$number|20261216000$set|100$it|0|$it" }
-                val inner = JSONObject().put("resultCode", "100").put("data", JSONObject().put("ltPrchsQty", 5).put("prchsLtNoInfoLstCn", rows))
+                val tickets = form(req).getValue("BUY_NO").split(",")
+                val rows = tickets.joinToString(",") { "${it.drop(1)}|20261216000$set|100${it.first()}|0|${it.first()}" }
+                val inner = JSONObject().put("resultCode", "100").put("data", JSONObject().put("ltPrchsQty", tickets.size).put("prchsLtNoInfoLstCn", rows))
                 enc(JSONObject().put("resultCode", "100").put("resultMsg", inner.toString()))
             }
         }
@@ -77,6 +90,11 @@ class FakeDhlottery(
         "/", "/login", "/main", "/mypage/mylotteryledger", "/game/TotalGame.jsp" -> MockResponse().setBody("ok")
         else -> MockResponse().setResponseCode(404)
     }
+
+    /** 암호화된 요청 본문 `q=`의 필드. */
+    private fun form(req: RecordedRequest): Map<String, String> =
+        Crypto720.decrypt(req.body.readUtf8().removePrefix("q=").replace("%252B", "+").replace("%2F", "/").replace("%3D", "="), jses)
+            .split("&").associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
 
     private fun ledgerItem(order: HistoryOrder) = JSONObject()
         .put("ltGdsCd", "LP72").put("ltEpsd", order.round)
