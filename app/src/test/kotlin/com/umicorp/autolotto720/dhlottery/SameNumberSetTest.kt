@@ -329,4 +329,14 @@ class SameNumberSetTest {
     @Test fun `only the head of a huge reply is read`() {
         assertEquals("HTTP 200 · text/html · html 2000009 \"안내\" · pay#1", diagnosisOf("<p>안내</p>" + " ".repeat(2_000_000 - 1) + "끝"))
     }
+
+    @Test fun `a taken answer listing other tickets one by one still falls back`() {
+        site.onVerify = { form ->
+            if (form["AUTO_SEL_SET"] == "SA") verdict(form + ("AUTO_SEL_SET" to "S") + ("SEL_CLASS" to "1,3"), recommend = "Y", number = "111111,222222")
+            else verdict(form)
+        }
+
+        assertEquals(5, buy().tickets.size)
+        assertEquals(List(5) { "S" }, site.sent("/connPro.do").map { it["BUY_SET_TYPE"] })
+    }
 }

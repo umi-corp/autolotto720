@@ -190,11 +190,11 @@ class PurchaseService720(
         requireSuccess(r, "세트 번호 확인")
         val verify = verifyField(r, 1, "verifyYn")
         val recommend = verifyField(r, 2, "recommendYN")
-        val numberMatches = verifyField(r, 6, "selLotNo").split(",").all { it == number }
+        val answersAsked = verifyField(r, 4, "autoSelSet") != "S" && verifyField(r, 6, "selLotNo").split(",").all { it == number }
         return when {
-            verifyField(r, 3, "round") != round.toString() || verifyField(r, 4, "autoSelSet") == "S" -> throw DhlotteryException(BEFORE_PAYMENT_MESSAGE)
+            verifyField(r, 3, "round") != round.toString() -> throw DhlotteryException(BEFORE_PAYMENT_MESSAGE)
             verify == "N" || verify == "Y" && recommend == "Y" -> false
-            verify == "Y" && recommend == "N" && numberMatches -> true
+            verify == "Y" && recommend == "N" && answersAsked -> true
             else -> throw DhlotteryException(BEFORE_PAYMENT_MESSAGE)
         }
     }
