@@ -1043,13 +1043,13 @@ fun pendingWithoutSeen(raw: String?, history: List<Ticket720>): String? {
 
 /** PENDING JSON에 적힌 "조:번호" 목록. */
 fun pendingTickets(raw: String?): List<String> {
-    val listed = org.json.JSONObject(raw.orEmpty()).optJSONArray("tickets")
-    return List(listed?.length() ?: 0) { listed!!.optString(it) }
+    val listed = org.json.JSONObject(raw.orEmpty()).optJSONArray("tickets") ?: return emptyList()
+    return List(listed.length()) { listed.optString(it) }
 }
 
 /** [round] 회차 내역에 "조:번호" [tickets]가 모두 있는가. */
 fun List<Ticket720>.hasTickets(round: Int, tickets: List<String>): Boolean =
-    filter { it.round == round }.map { "${it.jo}:${it.number}" }.containsAll(tickets)
+    filter { it.round == round }.map { it.key }.containsAll(tickets)
 
 /** PENDING JSON의 원장 반영 마커 — 없거나 손상이면 false(미기록으로 보수 평가, fail-closed). */
 fun parsePendingLedgerOk(json: String?): Boolean {

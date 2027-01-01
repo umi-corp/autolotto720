@@ -49,6 +49,9 @@ data class Ticket720(
     val purchaseDate: LocalDateTime,
 ) {
     init { require720(round, jo, number) }
+
+    /** 결제 요청·미결 구매·내역을 대조하는 "조:번호". */
+    val key: String get() = "$jo:$number"
 }
 
 /** 회차별 당첨번호. date는 "yyyy-MM-dd" 포맷 문자열. number/bonus는 서로 다른 6자리(계약). */

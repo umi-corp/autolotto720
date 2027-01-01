@@ -63,11 +63,7 @@ class PurchaseService720(
         }
         if (specs.isEmpty()) throw DhlotteryException("구매할 게임이 없습니다 (번호 탭에서 설정하세요)")
         if (specs.size > 5) throw DhlotteryException("온라인 구매 한도는 5게임입니다 (현재: ${specs.size})")
-        config.sameNumber?.let { number ->
-            val bought = purchaseSameNumber(round, number, caller)
-            if (bought != null) return@paying bought
-        }
-        purchaseGames(specs, config.fallback, round, caller)
+        config.sameNumber?.let { purchaseSameNumber(round, it, caller) } ?: purchaseGames(specs, config.fallback, round, caller)
     }
 
     /** 반자동 [games]게임(조 1..5 순환, 번호 자동배정) 구매 — 감독 테스트/워커 브리지용 간이 진입점. */
@@ -246,7 +242,7 @@ class PurchaseService720(
                 PartialFailure(
                     unknownGames = 5 - tickets.size,
                     cause = DhlotteryException("세트 부분완료 — 결과 불명분은 내역으로 대조하세요"),
-                    unknownTickets = asked - tickets.map { "${it.jo}:${it.number}" }.toSet(),
+                    unknownTickets = asked - tickets.map { it.key },
                 )
             else null
             PurchaseResult720(round, tickets, tickets.size * UNIT_PRICE, failure)

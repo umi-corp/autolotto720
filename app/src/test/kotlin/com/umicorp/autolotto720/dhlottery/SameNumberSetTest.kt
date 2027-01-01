@@ -99,6 +99,8 @@ class SameNumberSetTest {
     private fun config(vararg slots: Slot720, fallback: FallbackPolicy = FallbackPolicy.GIVE_UP) =
         NumberConfig720.empty().copy(slots = List(5) { slots.getOrElse(it) { Slot720.Unset } }, fallback = fallback)
 
+    /** 지정번호 주문 하나의 요청 순서. */
+    private val chosen = listOf("/checkVerifyNo.do", "/makeOrderNo.do", "/connPro.do")
     private val sameNumber = config(manual(3), manual(1), manual(5), manual(2), manual(4))
     private fun buy(config: NumberConfig720 = sameNumber) =
         runBlocking { PurchaseService720(AuthService(session), session, clock).purchase(config, round) }
@@ -106,7 +108,7 @@ class SameNumberSetTest {
     @Test fun `same number in groups 1 to 5 in any slot order is checked, ordered and paid once`() {
         val r = buy()
 
-        assertEquals(listOf("/checkVerifyNo.do", "/makeOrderNo.do", "/connPro.do"), site.posts)
+        assertEquals(chosen, site.posts)
         assertEquals((1..5).map { it to "012345" }, r.tickets.map { it.jo to it.number })
         assertEquals(5_000, r.amount)
         assertEquals(null, r.partialFailure)
@@ -129,17 +131,17 @@ class SameNumberSetTest {
         assertEquals(expected, payment.filterKeys { it in expected })
     }
 
-    /** 모든조 확인과 [taken]조 확인에는 살 수 없다고, 나머지 조에는 살 수 있다고 답한다. */
-    private fun takenIn(taken: String, verify: String = "Y", recommend: String = "Y"): (Map<String, String>) -> MockResponse = { form ->
-        if (form["AUTO_SEL_SET"] == "SA" || form["SEL_CLASS"] == taken) verdict(form, verify, recommend, number = "111111") else verdict(form)
+    /** 모든조 확인과 2조 확인에는 살 수 없다고, 나머지 조에는 살 수 있다고 답한다. */
+    private fun takenInGroup2(verify: String = "Y", recommend: String = "Y"): (Map<String, String>) -> MockResponse = { form ->
+        if (form["AUTO_SEL_SET"] == "SA" || form["SEL_CLASS"] == "2") verdict(form, verify, recommend, number = "111111") else verdict(form)
     }
 
     @Test fun `a taken group falls back to buying game by game without an all-groups order`() {
         for ((verify, recommend) in listOf("Y" to "Y", "N" to "N")) {
             site.log.clear()
-            site.onVerify = takenIn("2", verify, recommend)
+            site.onVerify = takenInGroup2(verify, recommend)
 
-            val r = buy(sameNumber.copy(fallback = FallbackPolicy.GIVE_UP))
+            val r = buy()
 
             assertEquals(listOf(3, 1, 5, 4), r.tickets.map { it.jo })
             assertEquals(List(4) { "1" }, site.sent("/makeOrderNo.do").map { it["BUY_CNT"] })
@@ -149,7 +151,7 @@ class SameNumberSetTest {
     }
 
     @Test fun `the saved choice for a taken number is kept in the fallback`() {
-        site.onVerify = takenIn("2")
+        site.onVerify = takenInGroup2()
 
         val kept = buy(sameNumber.copy(fallback = FallbackPolicy.KEEP_GROUP_RANDOM)).tickets.associate { it.jo to it.number }
         assertEquals(mapOf(3 to "012345", 1 to "012345", 5 to "012345", 2 to "999999", 4 to "012345"), kept)
@@ -217,7 +219,7 @@ class SameNumberSetTest {
 
             assertEquals(name, allFive, (e as PaymentUnknownException).tickets)
             assertEquals(name, 0, e.notTriedGames)
-            assertEquals(name, listOf("/checkVerifyNo.do", "/makeOrderNo.do", "/connPro.do"), site.posts)
+            assertEquals(name, chosen, site.posts)
         }
     }
 
@@ -248,7 +250,6 @@ class SameNumberSetTest {
     }
 
     @Test fun `every other set of games is still bought one order per game`() {
-        val chosen = listOf("/checkVerifyNo.do", "/makeOrderNo.do", "/connPro.do")
         val assigned = listOf("/makeAutoNo.do", "/makeOrderNo.do", "/connPro.do")
         val fourChosen = chosen + chosen + chosen + chosen
         val cases = mapOf(

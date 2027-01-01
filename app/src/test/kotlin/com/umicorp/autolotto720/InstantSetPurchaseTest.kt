@@ -199,10 +199,10 @@ class InstantSetPurchaseTest {
         assertEquals(listOf(1 to 2, 2 to 2), started)
     }
 
-    /** 매수별 5게임 중 첫 결제가 결과 불명으로 끝난 구매. */
-    private fun buyFiveGames(seen: List<Ticket720>) = runBlocking {
+    /** 첫 결제([asked] 티켓)가 결과 불명으로 끝나 뒤의 [notTried]게임을 시도하지 않은 5게임 구매. */
+    private fun buyFiveGames(seen: List<Ticket720>, asked: List<String> = listOf("1:574067"), notTried: Int = 4) = runBlocking {
         val firstUnknown = PaymentUnknownException(
-            "결과 불명", null, tickets = listOf("1:574067"), diagnosis = PaymentDiagnosis(emptyList(), null, 1, null, false), notTriedGames = 4,
+            "결과 불명", null, tickets = asked, diagnosis = PaymentDiagnosis(emptyList(), null, 1, null, false), notTriedGames = notTried,
         )
         instantBuyGames(
             games = 5, round = round, epochDay = today, owner = owner, store = store,
@@ -232,16 +232,7 @@ class InstantSetPurchaseTest {
     }
 
     /** 같은 번호 1~5조를 결제 한 번으로 산 구매가 결과 불명으로 끝났다. */
-    private fun buySameNumber(seen: List<Ticket720>) = runBlocking {
-        val unknown = PaymentUnknownException(
-            "결과 불명", null, tickets = (1..5).map { "$it:574067" }, diagnosis = PaymentDiagnosis(emptyList(), null, 1, null, false),
-        )
-        instantBuyGames(
-            games = 5, round = round, epochDay = today, owner = owner, store = store,
-            ledgerSnapshot = BudgetGuard.parseLedger(store.getSpendLedger()),
-            purchase = { throw unknown }, history = { seen },
-        )
-    }
+    private fun buySameNumber(seen: List<Ticket720>) = buyFiveGames(seen, asked = (1..5).map { "$it:574067" }, notTried = 0)
 
     @Test fun `five same-number tickets unknown are confirmed when the history shows all five`() {
         val r = buySameNumber(seen = tickets(5))

@@ -31,8 +31,8 @@ class GamePurchaseTest {
 
     private fun tickets(n: Int) = List(n) { ticket(it % 5 + 1) }
 
-    private fun unknown(notTried: Int = 0) = PaymentUnknownException(
-        "서버 응답 오류 (/connPro.do) — 결과 불명, 재시도 금지", null, tickets = listOf("2:123456"),
+    private fun unknown(notTried: Int = 0, tickets: List<String> = listOf("2:123456")) = PaymentUnknownException(
+        "서버 응답 오류 (/connPro.do) — 결과 불명, 재시도 금지", null, tickets = tickets,
         diagnosis = PaymentDiagnosis(listOf("HTTP 503"), null, 2, 400, false), notTriedGames = notTried,
     )
 
@@ -115,13 +115,8 @@ class GamePurchaseTest {
 
     private val allFive = (1..5).map { "$it:123456" }
 
-    private fun setUnknown() = PaymentUnknownException(
-        "서버 응답 오류 (/connPro.do, HTTP 200) — 결과 불명, 재시도 금지", null, tickets = allFive,
-        diagnosis = PaymentDiagnosis(listOf("HTTP 200"), null, 1, null, false),
-    )
-
     @Test fun `one unknown payment for five tickets blocks the round for 5,000 until the history shows all five`() {
-        val r = buy { throw setUnknown() }
+        val r = buy { throw unknown(tickets = allFive) }
 
         assertEquals(5, r.partialFailure?.unknownGames)
         assertEquals(5_000, spent())
@@ -147,7 +142,7 @@ class GamePurchaseTest {
     }
 
     @Test fun `tickets seen in the history leave the pending purchase and the rest keep blocking`() {
-        buy { throw setUnknown() }
+        buy { throw unknown(tickets = allFive) }
 
         store.setPendingPurchase(pendingWithoutSeen(store.getPendingPurchase(), sameNumber(1, 2, 4))!!)
 
@@ -159,7 +154,7 @@ class GamePurchaseTest {
     }
 
     @Test fun `a pending purchase stays as it is when the history names none or all of it, or it names no ticket`() {
-        buy { throw setUnknown() }
+        buy { throw unknown(tickets = allFive) }
         val raw = store.getPendingPurchase()
 
         assertNull(pendingWithoutSeen(raw, sameNumber()))
