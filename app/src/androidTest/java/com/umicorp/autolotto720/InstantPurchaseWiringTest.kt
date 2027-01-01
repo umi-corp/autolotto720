@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.platform.app.InstrumentationRegistry
 import com.umicorp.autolotto720.data.SecureStore
+import com.umicorp.autolotto720.data.Ticket720
 import com.umicorp.autolotto720.dhlottery.Round720
 import com.umicorp.autolotto720.scheduler.AlarmScheduler
 import com.umicorp.autolotto720.ui.vm.PurchaseSetupViewModel
@@ -13,10 +14,12 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Test
+import java.time.LocalDateTime
 import java.time.ZonedDateTime
 import java.util.concurrent.ConcurrentHashMap
 
@@ -60,6 +63,24 @@ class InstantPurchaseWiringTest {
         assertEquals(10, success.result.tickets.size)
         assertEquals(round, app.lastPurchasedRound.value)
         assertEquals(10_000, store.spentInRound(round))
+    }
+
+    @Test fun historyWithThreeOfFiveUnknownTicketsLeavesTwoPendingAndAllFiveReleaseTheRound() {
+        val asked = (1..5).map { "$it:012345" }
+        assertTrue(store.recordSpend(round, 1, 5_000))
+        assertTrue(store.setPendingPurchase(pendingJson(round, 1, 5_000, ledgerOk = true, owner = "fakeuser", tickets = asked)))
+        fun seen(groups: Int) = (1..groups).map { Ticket720(round, it, "012345", purchaseDate = LocalDateTime.now()) }
+
+        runBlocking { app.reconcilePendingPurchase(seen(3), "fakeuser") }
+
+        assertEquals(2_000, parsePending(store.getPendingPurchase())?.amount)
+        assertEquals(asked.drop(3), pendingTickets(store.getPendingPurchase()))
+
+        runBlocking { app.reconcilePendingPurchase(seen(5), "fakeuser") }
+
+        assertNull(store.getPendingPurchase())
+        assertEquals(5_000, store.spentInRound(round))
+        assertEquals(round, app.lastPurchasedRound.value)
     }
 
     @Test fun aPaidSetThatCannotBeRecordedTurnsAutoPurchaseOffAndStillReportsTheTickets() {

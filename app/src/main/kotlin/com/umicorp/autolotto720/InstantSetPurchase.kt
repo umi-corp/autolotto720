@@ -69,7 +69,7 @@ suspend fun instantBuySets(
 
 /**
  * 지금 바로 구매의 매수별 본문. 호출 조건은 [instantBuySets]와 같다.
- * 산 게임 없이 결과를 모르는 게임만 남으면 [history]로 즉시 대조한다.
+ * 산 게임 없이 결과를 모르는 게임만 남으면 [history]로 즉시 대조한다. 일부만 확인되면 나머지는 모르는 게임으로 남는다.
  *
  * @throws com.umicorp.autolotto720.dhlottery.DhlotteryException 첫 게임의 결제 전 거절, 또는 결제 준비 실패(무결제, 재시도 가능).
  * @throws AppContainer.PurchaseResultUnknownException 결과를 모르는 게임을 내역으로 확증하지 못했다.
@@ -89,7 +89,21 @@ suspend fun instantBuyGames(
     } catch (e: PendingWriteFailedException) {
         throw DhlotteryException(e.message ?: "")
     }
-    return if (r.tickets.isEmpty() && r.partialFailure != null) confirmByHistory(r, store, ledgerSnapshot, history()) else r
+    if (r.tickets.isNotEmpty() || r.partialFailure == null) return r
+    val seen = history()
+    return confirmPartByHistory(r, store, seen) ?: confirmByHistory(r, store, ledgerSnapshot, seen)
+}
+
+/** 결과를 모르는 티켓 중 일부만 내역 [seen]에 있으면 있는 것만 확정하고 미결 구매에 나머지를 남긴다. 일부가 아니면 null. */
+private fun confirmPartByHistory(unknown: PurchaseResult720, store: SecureStore, seen: List<Ticket720>): PurchaseResult720? {
+    val rest = pendingWithoutSeen(store.getPendingPurchase(), seen) ?: return null
+    runCatching { store.setPendingPurchase(rest) }
+    val failure = requireNotNull(unknown.partialFailure)
+    val unseen = pendingTickets(rest)
+    return unknown.copy(
+        tickets = seen.filter { it.round == unknown.round }, amount = (failure.unknownGames - unseen.size) * UNIT_PRICE.toInt(), confirmedByHistory = true,
+        partialFailure = failure.copy(unknownGames = unseen.size, unknownTickets = unseen),
+    )
 }
 
 /** 산 게임 없이 끝난 [unknown]을 내역 [seen]으로 확증한다. 기대 금액은 실행 전 원장의 이 회차 지출 + 모르는 게임 금액이고, 결제를 요청한 티켓이 내역에 있어야 한다. */
@@ -102,7 +116,7 @@ private suspend fun confirmByHistory(
     val failure = requireNotNull(unknown.partialFailure)
     val amount = failure.unknownGames * UNIT_PRICE.toInt()
     val expected = BudgetGuard.spentInRound(ledgerSnapshot, unknown.round) + amount
-    if (!isRoundCoveredByHistory(unknown.round, expected, seen) || !seen.hasTickets(unknown.round, failure.payment?.tickets.orEmpty())) {
+    if (!isRoundCoveredByHistory(unknown.round, expected, seen) || !seen.hasTickets(unknown.round, failure.unknownTickets)) {
         throw AppContainer.PurchaseResultUnknownException(failure.cause, failure)
     }
     val confirmed = unknown.copy(

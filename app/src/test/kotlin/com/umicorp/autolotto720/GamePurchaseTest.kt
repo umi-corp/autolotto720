@@ -31,8 +31,8 @@ class GamePurchaseTest {
 
     private fun tickets(n: Int) = List(n) { ticket(it % 5 + 1) }
 
-    private fun unknown(notTried: Int = 0) = PaymentUnknownException(
-        "서버 응답 오류 (/connPro.do) — 결과 불명, 재시도 금지", null, tickets = listOf("2:123456"),
+    private fun unknown(notTried: Int = 0, tickets: List<String> = listOf("2:123456")) = PaymentUnknownException(
+        "서버 응답 오류 (/connPro.do) — 결과 불명, 재시도 금지", null, tickets = tickets,
         diagnosis = PaymentDiagnosis(listOf("HTTP 503"), null, 2, 400, false), notTriedGames = notTried,
     )
 
@@ -109,5 +109,57 @@ class GamePurchaseTest {
 
         assertTrue(e is PendingWriteFailedException)
         assertFalse(called)
+    }
+
+    private fun sameNumber(vararg groups: Int) = groups.map { ticket(it) }
+
+    private val allFive = (1..5).map { "$it:123456" }
+
+    @Test fun `one unknown payment for five tickets blocks the round for 5,000 until the history shows all five`() {
+        val r = buy { throw unknown(tickets = allFive) }
+
+        assertEquals(5, r.partialFailure?.unknownGames)
+        assertEquals(5_000, spent())
+        assertEquals(round, store.getLastPurchasedRound())
+        assertEquals(SpendEntry(round, today, 5_000), parsePending(store.getPendingPurchase()))
+        assertFalse(opensWith(sameNumber(1, 2, 3, 4)))
+        assertFalse("five other tickets are no proof", opensWith(List(5) { ticket(it + 1, "999999") }))
+        assertTrue(opensWith(sameNumber(1, 2, 3, 4, 5)))
+    }
+
+    @Test fun `a receipt for three of five tickets leaves the other two pending`() {
+        buy {
+            PurchaseResult720(
+                round, sameNumber(1, 4, 5), 3_000,
+                PartialFailure(unknownGames = 2, cause = DhlotteryException("세트 부분완료 — 결과 불명"), unknownTickets = listOf("2:123456", "3:123456")),
+            )
+        }
+
+        assertEquals(5_000, spent())
+        assertEquals(SpendEntry(round, today, 2_000), parsePending(store.getPendingPurchase()))
+        assertFalse("bought elsewhere", opensWith(sameNumber(1, 4, 5) + listOf(ticket(2, "999999"), ticket(3, "999999"))))
+        assertTrue(opensWith(sameNumber(1, 2, 3, 4, 5)))
+    }
+
+    @Test fun `tickets seen in the history leave the pending purchase and the rest keep blocking`() {
+        buy { throw unknown(tickets = allFive) }
+
+        store.setPendingPurchase(pendingWithoutSeen(store.getPendingPurchase(), sameNumber(1, 2, 4))!!)
+
+        assertEquals(SpendEntry(round, today, 2_000), parsePending(store.getPendingPurchase()))
+        assertEquals(owner, parsePendingOwner(store.getPendingPurchase()))
+        assertFalse(opensWith(sameNumber(1, 2, 4)))
+        assertFalse(opensWith(sameNumber(1, 2, 3, 4)))
+        assertTrue(opensWith(sameNumber(1, 2, 3, 4, 5)))
+    }
+
+    @Test fun `a pending purchase stays as it is when the history names none or all of it, or it names no ticket`() {
+        buy { throw unknown(tickets = allFive) }
+        val raw = store.getPendingPurchase()
+
+        assertNull(pendingWithoutSeen(raw, sameNumber()))
+        assertNull(pendingWithoutSeen(raw, sameNumber(1, 2, 3, 4, 5)))
+        assertNull(pendingWithoutSeen(pendingJson(round, today, 5_000, ledgerOk = true, owner = owner), sameNumber(1)))
+        assertNull(pendingWithoutSeen(null, sameNumber(1)))
     }
 }

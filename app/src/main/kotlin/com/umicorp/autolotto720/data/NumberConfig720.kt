@@ -65,6 +65,14 @@ data class NumberConfig720(
     /** 설정된(=구매 대상) 게임 수. 세트 모드는 5개 조 = 항상 5게임. */
     val gameCount: Int get() = if (setMode) 5 else slots.count { it != Slot720.Unset }
 
+    /** 다섯 게임이 모두 직접 정한 같은 번호이고 1~5조가 하나씩이면 그 6자리 번호, 아니면 null. */
+    val sameNumber: String?
+        get() {
+            val manual = slots.filterIsInstance<Slot720.Manual>()
+            if (setMode || manual.map { it.group }.sorted() != listOf(1, 2, 3, 4, 5)) return null
+            return manual.map { it.digits }.distinct().singleOrNull()?.joinToString("")
+        }
+
     /** canonical JSON(필드 고정 순서) — 저장·해시 공용. */
     fun toJson(): String = JSONObject().apply {
         val v2 = setMode || setCount != 1

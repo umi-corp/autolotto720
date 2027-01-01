@@ -49,6 +49,7 @@ class PurchaseService720(
      *  - [Slot720.FullAuto] → 조·번호 모두 자동(조는 슬롯 위치로 1..5 분산)
      *  - [Slot720.SemiAuto] → 조 고정, 번호 자동배정
      *  - [Slot720.Manual]   → 조+지정번호. 점유(매진) 시 [NumberConfig720.fallback] 정책 적용.
+     * 같은 번호 1~5조([NumberConfig720.sameNumber])는 모든조 주문 하나로 사고, 한 조라도 이미 팔렸으면 게임별로 산다.
      */
     suspend fun purchase(config: NumberConfig720, round: Int): PurchaseResult720 = paying { caller ->
         if (config.setMode) return@paying purchaseSet(round, caller)   // 모든조 세트(SA) — 슬롯 매핑 앞에서 분기
@@ -62,7 +63,7 @@ class PurchaseService720(
         }
         if (specs.isEmpty()) throw DhlotteryException("구매할 게임이 없습니다 (번호 탭에서 설정하세요)")
         if (specs.size > 5) throw DhlotteryException("온라인 구매 한도는 5게임입니다 (현재: ${specs.size})")
-        purchaseGames(specs, config.fallback, round, caller)
+        config.sameNumber?.let { purchaseSameNumber(round, it, caller) } ?: purchaseGames(specs, config.fallback, round, caller)
     }
 
     /** 반자동 [games]게임(조 1..5 순환, 번호 자동배정) 구매 — 감독 테스트/워커 브리지용 간이 진입점. */
@@ -108,14 +109,7 @@ class PurchaseService720(
     // round는 호출부(PurchaseLock 안)가 확정해 주입 — 서비스 내부 재계산 금지(TOCTOU 방지, 모든 경로 동일 회차).
     private fun purchaseGames(specs: List<GameSpec>, fallback: FallbackPolicy, round: Int, caller: Job): PurchaseResult720 {
         require(specs.size in 1..5) { "게임 수는 1~5개여야 합니다: ${specs.size}" }
-        // 세션 확립(el JSESSIONID 발급) + USER_ID 추출을 먼저 — freeze는 그 다음이어야 game.jsp 쿠키가 저장된다.
-        val userId = establishGameSession()
-        if (elJsessionId() == null) throw DhlotteryException("게임 세션 확립 실패 (로그인 상태를 확인하세요)")
-
-        // 이후 구매 동안 el JSESSIONID 고정 — 서버가 응답에서 회전시켜도 주문(makeOrderNo)과 결제(connPro)가
-        // 같은 세션에 묶이게 한다(회전 시 주문 유실 방지). 브라우저 동작과 동일.
-        session.cookies.freeze("JSESSIONID")
-        try {
+        return inGameSession { userId ->
             // GIVE_UP 폴백으로 스킵된 게임은 null → 제외. connPro 성공이 다음 게임의 "구매 진행중" 락을 해제.
             // 전부 스킵돼 빈 결과가 나올 수 있음(지정번호 점유 + 구매 포기) — 이는 오류가 아니라 정책상 정상 결과.
             // 게임 도중 오류(한도 초과 등): 이미 결제된 게임이 있으면 버리지 않고 남은 게임을 중단, 부분 성공으로
@@ -144,7 +138,21 @@ class PurchaseService720(
                 }
                 if (ticket != null) tickets += ticket
             }
-            return PurchaseResult720(round, tickets, tickets.size * UNIT_PRICE, failure)
+            PurchaseResult720(round, tickets, tickets.size * UNIT_PRICE, failure)
+        }
+    }
+
+    /** 게임 세션을 열고 [buy]에 USER_ID를 넘긴다. */
+    private inline fun <T> inGameSession(buy: (userId: String) -> T): T {
+        // 세션 확립(el JSESSIONID 발급) + USER_ID 추출을 먼저 — freeze는 그 다음이어야 game.jsp 쿠키가 저장된다.
+        val userId = establishGameSession()
+        if (elJsessionId() == null) throw DhlotteryException("게임 세션 확립 실패 (로그인 상태를 확인하세요)")
+
+        // 이후 구매 동안 el JSESSIONID 고정 — 서버가 응답에서 회전시켜도 주문(makeOrderNo)과 결제(connPro)가
+        // 같은 세션에 묶이게 한다(회전 시 주문 유실 방지). 브라우저 동작과 동일.
+        session.cookies.freeze("JSESSIONID")
+        try {
+            return buy(userId)
         } finally {
             session.cookies.unfreeze("JSESSIONID")
         }
@@ -155,16 +163,39 @@ class PurchaseService720(
      * 티켓은 응답 prchsLtNoInfoLstCn 행 수(N)로 판정: N=5 완전, 1≤N<5 부분(전액 원장·PartialFailure),
      * N=0/형식이상 결과 불명 throw. connPro 이후 실패는 명시 거절만 확정, 그 외 "결과 불명" 마커.
      */
-    private fun purchaseSet(round: Int, caller: Job): PurchaseResult720 {   // round 주입, 폴백 개념 없음(자동번호 1개 배정)
-        val userId = establishGameSession()
-        if (elJsessionId() == null) throw DhlotteryException("게임 세션 확립 실패 (로그인 상태를 확인하세요)")
-        session.cookies.freeze("JSESSIONID")
+    private fun purchaseSet(round: Int, caller: Job): PurchaseResult720 = inGameSession { userId ->   // round 주입, 폴백 개념 없음(자동번호 1개 배정)
+        val number = assignSetNumber(round)
+        caller.ensureActive()
+        buySet(round, number, userId, manual = false)
+    }
+
+    /** 지정번호 [number]의 1~5조를 번호 확인 1회, 주문 1회, 결제 1회로 산다. 서버가 살 수 없는 번호라고 답하면 주문 없이 null. */
+    private fun purchaseSameNumber(round: Int, number: String, caller: Job): PurchaseResult720? = inGameSession { userId ->
         try {
-            val number = assignSetNumber(round)
+            if (!verifySetAvailable(round, number)) return null
             caller.ensureActive()
-            return buySet(round, number, userId)
-        } finally {
-            session.cookies.unfreeze("JSESSIONID")
+            buySet(round, number, userId, manual = true)
+        } catch (e: Exception) {
+            if (e is PaymentUnknownException || e is CancellationException) throw e
+            throw DhlotteryException("5게임은 구매되지 않았습니다.\n사유: ${e.asPurchaseFailure().message}", e)
+        }
+    }
+
+    /** 지정번호 [number]를 다섯 조 모두 살 수 있는가. 서버 답의 뜻을 모르면 던진다. */
+    private fun verifySetAvailable(round: Int, number: String): Boolean {
+        val r = encStep(ApiConstants.CHECK_VERIFY_NO_720, buildPlain(
+            "ROUND" to round.toString(), "SEL_NO" to number, "BUY_CNT" to "5",
+            "AUTO_SEL_SET" to "SA", "SEL_CLASS" to "", "BUY_TYPE" to "M", "ACCS_TYPE" to "01",
+        ))
+        requireSuccess(r, "세트 번호 확인")
+        val verify = verifyField(r, 1, "verifyYn")
+        val recommend = verifyField(r, 2, "recommendYN")
+        val answersAsked = verifyField(r, 4, "autoSelSet") != "S" && verifyField(r, 6, "selLotNo").split(",").all { it == number }
+        return when {
+            verifyField(r, 3, "round") != round.toString() -> throw DhlotteryException(BEFORE_PAYMENT_MESSAGE)
+            verify == "N" || verify == "Y" && recommend == "Y" -> false
+            verify == "Y" && recommend == "N" && answersAsked -> true
+            else -> throw DhlotteryException(BEFORE_PAYMENT_MESSAGE)
         }
     }
 
@@ -180,33 +211,39 @@ class PurchaseService720(
         return number
     }
 
-    /** makeOrderNo(SA·5매) → connPro(SA·5매·1회) → 실응답 행 수 기준 티켓. */
-    private fun buySet(round: Int, number: String, userId: String): PurchaseResult720 {
+    /** makeOrderNo(SA·5매) → connPro(SA·5매·1회) → 실응답 행 수 기준 티켓. [manual]=true면 지정번호(buytype=M) 계약. */
+    private fun buySet(round: Int, number: String, userId: String, manual: Boolean): PurchaseResult720 {
+        val buyType = if (manual) "M" else "A"
         val r2 = encStep(ApiConstants.MAKE_ORDER_NO_720, buildPlain(
             "ROUND" to round.toString(), "SEL_NO" to number, "BUY_CNT" to "5",
-            "AUTO_SEL_SET" to "SA", "SEL_CLASS" to "", "BUY_TYPE" to "A", "ACCS_TYPE" to "01",
+            "AUTO_SEL_SET" to "SA", "SEL_CLASS" to "", "BUY_TYPE" to buyType, "ACCS_TYPE" to "01",
         ))
         requireSuccess(r2, "세트 주문 생성")
         val orderNo = r2.optString("orderNo"); val orderDate = r2.optString("orderDate")
         require(orderNo.isNotBlank() && orderDate.isNotBlank()) { "세트 주문번호 누락" }
 
         val buyNo = (1..5).joinToString(",") { "$it$number" }
-        return pay((1..5).map { "$it:$number" }, userId, buildPlain(
+        val asked = (1..5).map { "$it:$number" }
+        return pay(asked, userId, buildPlain(
             "ROUND" to round.toString(), "FLAG" to "", "BUY_KIND" to "01",
             "BUY_NO" to buyNo, "BUY_CNT" to "5", "BUY_SET_TYPE" to "SA,SA,SA,SA,SA",
-            "BUY_TYPE" to "A,A,A,A,A,", "ACCS_TYPE" to "01",
+            "BUY_TYPE" to "$buyType,".repeat(5), "ACCS_TYPE" to "01",
             "orderNo" to orderNo, "orderDate" to orderDate, "TRANSACTION_ID" to "", "WIN_DATE" to "",
             "USER_ID" to userId, "PAY_TYPE" to "",
             "resultErrorCode" to "", "resultErrorMsg" to "", "resultOrderNo" to "",
             "WORKING_FLAG" to "false", "NUM_CHANGE_TYPE" to "",
-            "auto_process" to "Y", "set_type" to "SA", "classnum" to "", "selnum" to number, "buytype" to "A",
+            "auto_process" to if (manual) "N" else "Y", "set_type" to "SA", "classnum" to "", "selnum" to number, "buytype" to buyType,
             "num1" to number[0].toString(), "num2" to number[1].toString(), "num3" to number[2].toString(),
             "num4" to number[3].toString(), "num5" to number[4].toString(), "num6" to number[5].toString(),
-            "DSEC" to "0", "CLOSE_DATE" to "", "verifyYN" to "N", "curdeposit" to "0", "curpay" to "5000",
+            "DSEC" to "0", "CLOSE_DATE" to "", "verifyYN" to if (manual) "Y" else "N", "curdeposit" to "0", "curpay" to "5000",
         )) { r3 ->
             val tickets = parseSetTickets(r3, round, number)   // 형식 이상/0행이면 여기서 "결과 불명" throw
             val failure = if (tickets.size < 5)
-                PartialFailure(unknownGames = 5 - tickets.size, cause = DhlotteryException("세트 부분완료 — 결과 불명분은 내역으로 대조하세요"))
+                PartialFailure(
+                    unknownGames = 5 - tickets.size,
+                    cause = DhlotteryException("세트 부분완료 — 결과 불명분은 내역으로 대조하세요"),
+                    unknownTickets = asked - tickets.map { it.key },
+                )
             else null
             PurchaseResult720(round, tickets, tickets.size * UNIT_PRICE, failure)
         }
@@ -327,13 +364,12 @@ class PurchaseService720(
             "AUTO_SEL_SET" to "S", "SEL_CLASS" to jo.toString(), "BUY_TYPE" to "M", "ACCS_TYPE" to "01",
         ))
         if (r.optString("resultCode") != "100") return false
-        val tokens = r.optString("resultMsg").split("/")
-        val verifyYn = tokens.getOrNull(1)?.trim().takeIf { !it.isNullOrEmpty() }
-            ?: r.optString("verifyYn")
-        val recommendYn = tokens.getOrNull(2)?.trim().takeIf { !it.isNullOrEmpty() }
-            ?: r.optString("recommendYN")
-        return verifyYn.equals("Y", ignoreCase = true) && !recommendYn.equals("Y", ignoreCase = true)  // 점유(추천) 아님
+        return verifyField(r, 1, "verifyYn") == "Y" && verifyField(r, 2, "recommendYN") != "Y"  // 점유(추천) 아님
     }
+
+    /** checkVerifyNo 답 [r]에서 resultMsg의 [index]번째 슬래시 값, 비었으면 JSON 필드 [name]. 대문자로 돌려준다. */
+    private fun verifyField(r: JSONObject, index: Int, name: String): String =
+        (r.optString("resultMsg").split("/").getOrNull(index)?.trim()?.ifEmpty { null } ?: r.optString(name)).uppercase()
 
     /**
      * makeOrderNo(예약, 무결제) → connPro(실결제, 단발) → 발급 티켓. [manual]=true면 수동(buytype=M) 계약.
@@ -507,12 +543,14 @@ data class PurchaseResult720(
  * @param rejectedGames 결제 요청 전에 실패해 사지 않은 것이 확실한 게임 수.
  * @param notTriedGames 앞 게임에서 멈춰 시작하지 않은 게임 수.
  * @param cause 첫 실패 원인.
+ * @param unknownTickets 결과를 모르는 "조:번호". 알 수 없으면 빈 목록.
  */
 data class PartialFailure(
     val unknownGames: Int,
     val rejectedGames: Int = 0,
     val notTriedGames: Int = 0,
     val cause: Exception,
+    val unknownTickets: List<String> = (cause as? PaymentUnknownException)?.tickets.orEmpty(),
 ) {
     val payment: PaymentUnknownException? get() = cause as? PaymentUnknownException
 }
